@@ -25,6 +25,7 @@ dependencies {
     jflex('org.jetbrains.intellij.deps.jflex:jflex:1.9.2')
     testRuntimeOnly('org.opentest4j:opentest4j:1.3.0')
     testImplementation('junit:junit:4.13.2')
+    testUiRuntimeOnly('junit:junit:4.13.2')
 
     // IntelliJ Platform Gradle Plugin Dependencies Extension - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-dependencies-extension.html
     intellijPlatform {
@@ -114,4 +115,31 @@ tasks.register('generateResLexer', JavaExec) {
 
 tasks.named('compileJava') {
     mustRunAfter(tasks.named('generateResLexer'))
+}
+
+sourceSets {
+    testUi {
+        java.srcDirs = ['src/uiTest/java']
+        resources.srcDirs = ['src/uiTest/resources']
+    }
+}
+
+tasks.named('testUi') {
+    useJUnitPlatform()
+    systemProperty 'uiTest.screenshots.dir', layout.buildDirectory.dir('uiTest-screenshots').get().asFile.absolutePath
+    systemProperty 'uiTest.work.dir', layout.buildDirectory.dir('uiTest-work').get().asFile.absolutePath
+    systemProperty 'uiTest.local.ide.path', platformPath.toAbsolutePath().toString()
+    if (System.getenv('RESCRIPT_V12_PROTO') != null) {
+        systemProperty 'rescript.v12.proto.dir', System.getenv('RESCRIPT_V12_PROTO')
+    }
+    testLogging {
+        showStandardStreams = true
+        events 'passed', 'skipped', 'failed'
+    }
+}
+
+tasks.register('uiTest') {
+    group = 'verification'
+    description = 'Runs real GUI IntelliJ IDEA UI smoke tests via testUi (Starter + Driver).'
+    dependsOn(tasks.named('testUi'))
 }
