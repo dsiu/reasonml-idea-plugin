@@ -105,12 +105,18 @@ public final class ORCompilerManager {
                 ResCompiler rescript = getCompiler(ResCompiler.class);
                 if (rescript != null) {
                     VirtualFile binFile = ResPlatform.findBscExecutable(myProject, file);
+                    if (binFile == null) {
+                        binFile = ResPlatform.findRescriptExecutable(myProject, file);
+                    }
                     myCompiler = binFile != null ? new ResResolvedCompiler(rescript, file, binFile) : null;
                 }
             } else if (FileHelper.isBsConfigJson(file)) {
                 // Could be either a Rescript or a Bucklescript installation
                 ResCompiler rescript = getCompiler(ResCompiler.class);
                 VirtualFile binFile = ResPlatform.findBscExecutable(myProject, file);
+                if (binFile == null) {
+                    binFile = ResPlatform.findRescriptExecutable(myProject, file);
+                }
                 if (rescript != null && binFile != null) {
                     myCompiler = new ResResolvedCompiler(rescript, file, binFile);
                 } else {

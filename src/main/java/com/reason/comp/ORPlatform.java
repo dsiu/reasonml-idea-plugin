@@ -7,6 +7,8 @@ import com.reason.ide.*;
 import jpsplugin.com.reason.*;
 import org.jetbrains.annotations.*;
 
+import java.util.*;
+
 import static com.reason.comp.ORConstants.*;
 import static jpsplugin.com.reason.Platform.*;
 
@@ -16,7 +18,7 @@ public class ORPlatform {
     private ORPlatform() {
     }
 
-    public static @Nullable VirtualFile findCompilerPathInNodeModules(@NotNull Project project, @Nullable VirtualFile configFile, @NotNull String dirName, @NotNull String binName) {
+    public static @Nullable VirtualFile findNodeModules(@NotNull Project project, @Nullable VirtualFile configFile) {
         if (configFile == null) {
             return null;
         }
@@ -27,7 +29,11 @@ public class ORPlatform {
             // In yarn workspaces, node_modules can be in a parent directory
             nodeModules = ORFileUtils.findAncestor(project, parentDir, NODE_MODULES);
         }
+        return nodeModules;
+    }
 
+    public static @Nullable VirtualFile findCompilerPathInNodeModules(@NotNull Project project, @Nullable VirtualFile configFile, @NotNull String dirName, @NotNull String binName) {
+        VirtualFile nodeModules = findNodeModules(project, configFile);
         VirtualFile binRootDir = nodeModules == null ? null : nodeModules.findFileByRelativePath(dirName);
         if (nodeModules != null && binRootDir == null) {
             VirtualFile binary = nodeModules.findFileByRelativePath(".bin/" + binName);
@@ -54,40 +60,73 @@ public class ORPlatform {
         return binRootDir != null && binRootDir.isDirectory() ? binRootDir : null;
     }
 
-
     public static @Nullable VirtualFile findBinary(@NotNull VirtualFile binDir, @NotNull String exeName) {
-        String os = getOsPrefix();
+        return findBinary(binDir, exeName, getOsPrefix(), getArch());
+    }
+
+    @VisibleForTesting
+    public static @Nullable VirtualFile findBinary(@NotNull VirtualFile binDir, @NotNull String exeName, @Nullable String os, @Nullable String arch) {
         if (os == null) {
             LOG.warn("Unable to determine OS prefix");
             return null;
         }
 
-        VirtualFile executable;
+        VirtualFile executable = null;
 
-        // first, try to find platform-specific binary
-        executable = binDir.findFileByRelativePath(os + "/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
+        // first, try arch-qualified legacy directory (e.g. darwinarm64/bsc.exe, linuxarm64/bsc.exe)
+        if ("arm64".equals(arch)) {
+            executable = binDir.findFileByRelativePath(os + arch + "/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
+        }
         if (executable == null) {
-            // next, try to find platform-agnostic wrappers
-            executable = binDir.findFileByRelativePath(exeName + getOsBinaryWrapperExtension());
+            // next, try platform-specific binary (with or without .exe suffix)
+            executable = binDir.findFileByRelativePath(os + "/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
+        }
+        if (executable == null) {
+            executable = binDir.findFileByRelativePath(os + "/" + exeName);
+        }
+        if (executable == null) {
+            // next, try platform-agnostic wrappers
+            executable = binDir.findFileByRelativePath(exeName + getOsBinaryWrapperExtension(os));
+        }
+        if (executable == null) {
+            // last, try old locations of binary
+            executable = binDir.findFileByRelativePath("bin/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
             if (executable == null) {
-                // last, try old locations of binary
-                executable = binDir.findFileByRelativePath("bin/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
-                if (executable == null) {
-                    executable = binDir.findFileByRelativePath("lib/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
-                }
+                executable = binDir.findFileByRelativePath("lib/" + exeName + WINDOWS_EXECUTABLE_SUFFIX);
             }
         }
 
         return executable;
     }
 
-    @VisibleForTesting
-    static @NotNull String getOsBinaryWrapperExtension() {
-        return SystemInfo.isWindows ? ".cmd" : "";
+    public static @Nullable String getRescriptPlatformPackage() {
+        return getRescriptPlatformPackage(getOsPrefix(), getArch());
     }
 
     @VisibleForTesting
-    static @Nullable String getOsPrefix() {
+    public static @Nullable String getRescriptPlatformPackage(@Nullable String os, @Nullable String arch) {
+        if (os == null || arch == null) {
+            return null;
+        }
+        String key = os + "-" + arch;
+        return switch (key) {
+            case "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64" -> "@rescript/" + key;
+            default -> null;
+        };
+    }
+
+    @VisibleForTesting
+    public static @NotNull String getOsBinaryWrapperExtension() {
+        return getOsBinaryWrapperExtension(getOsPrefix());
+    }
+
+    @VisibleForTesting
+    public static @NotNull String getOsBinaryWrapperExtension(@Nullable String os) {
+        return "win32".equals(os) ? ".cmd" : "";
+    }
+
+    @VisibleForTesting
+    public static @Nullable String getOsPrefix() {
         if (SystemInfo.isWindows) {
             return "win32";
         }
@@ -96,6 +135,18 @@ public class ORPlatform {
         }
         if (SystemInfo.isMac) {
             return "darwin";
+        }
+        return null;
+    }
+
+    @VisibleForTesting
+    public static @Nullable String getArch() {
+        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        if ("aarch64".equals(arch) || "arm64".equals(arch)) {
+            return "arm64";
+        }
+        if ("x86_64".equals(arch) || "amd64".equals(arch) || "x64".equals(arch)) {
+            return "x64";
         }
         return null;
     }

@@ -18,9 +18,11 @@ import jpsplugin.com.reason.*;
 import org.jetbrains.annotations.*;
 
 import java.io.*;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.*;
 
 import static com.reason.comp.CliType.Rescript.*;
+import static jpsplugin.com.reason.Platform.UTF8;
 
 @Service(Service.Level.PROJECT)
 public final class ResCompiler implements ORCompiler {
@@ -40,18 +42,66 @@ public final class ResCompiler implements ORCompiler {
 
     @Override
     public @NotNull String getFullVersion(@Nullable VirtualFile file) {
-        VirtualFile bscExecutable = ResPlatform.findBscExecutable(myProject, file);
-        if (bscExecutable != null) {
-            String[] command = new String[]{bscExecutable.getPath(), "-version"};
-            try (InputStream inputStream = Runtime.getRuntime().exec(command).getInputStream()) {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream));
-                return reader.readLine();
+        String lastError = null;
+
+        VirtualFile rescriptExecutable = ResPlatform.findRescriptExecutable(myProject, file);
+        if (rescriptExecutable != null) {
+            try {
+                // Use -V (uppercase): -v means --verbose and triggers a build on ReScript v12
+                String version = readVersionOutput(rescriptExecutable.getPath(), "-V");
+                if (version != null) {
+                    return version;
+                }
             } catch (IOException e) {
-                return "error: " + e.getMessage();
+                lastError = e.getMessage();
             }
         }
 
-        return "unknown (bsc not found)";
+        VirtualFile bscExecutable = ResPlatform.findBscExecutable(myProject, file);
+        if (bscExecutable != null) {
+            for (String flag : new String[]{"-v", "-version"}) {
+                try {
+                    String version = readVersionOutput(bscExecutable.getPath(), flag);
+                    if (version != null) {
+                        return version;
+                    }
+                } catch (IOException e) {
+                    lastError = e.getMessage();
+                }
+            }
+        }
+
+        if (lastError != null) {
+            return "error: " + lastError;
+        }
+        return rescriptExecutable == null && bscExecutable == null ? "unknown (rescript not found)" : "unknown";
+    }
+
+    @VisibleForTesting
+    static @Nullable String readVersionOutput(@NotNull String executablePath, @NotNull String flag) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(executablePath, flag);
+        builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+        Process process = null;
+        try {
+            process = builder.start();
+            String firstLine;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), UTF8))) {
+                firstLine = reader.readLine();
+            }
+            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
+            if (finished && process.exitValue() == 0 && firstLine != null) {
+                String trimmed = firstLine.trim();
+                return trimmed.isEmpty() ? null : trimmed;
+            }
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            if (process != null) {
+                process.destroyForcibly();
+            }
+        }
     }
 
     @Override
@@ -142,8 +192,8 @@ public final class ResCompiler implements ORCompiler {
 
     @Override
     public boolean isAvailable(@NotNull Project project) {
-        VirtualFile bin = ResPlatform.findBscExecutable(project, null);
-        return bin != null;
+        return ResPlatform.findRescriptExecutable(project, null) != null
+                || ResPlatform.findBscExecutable(project, null) != null;
     }
 
     @Override

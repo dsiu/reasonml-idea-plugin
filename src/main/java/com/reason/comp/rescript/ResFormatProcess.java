@@ -8,6 +8,7 @@ import jpsplugin.com.reason.*;
 import org.jetbrains.annotations.*;
 
 import java.io.*;
+import java.util.concurrent.*;
 
 import static jpsplugin.com.reason.Platform.*;
 
@@ -23,6 +24,18 @@ public final class ResFormatProcess {
 
     @NotNull
     public String format(@NotNull VirtualFile sourceFile, boolean isInterface, @NotNull String code) {
+        if (code.isEmpty()) {
+            return code;
+        }
+
+        VirtualFile rescriptBin = ResPlatform.findRescriptExecutable(m_project, sourceFile);
+        if (rescriptBin != null) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Formatting " + sourceFile.getPath() + " via rescript stdin for project [" + m_project + "]");
+            }
+            return formatWithRescriptStdin(rescriptBin.getPath(), isInterface, code);
+        }
+
         VirtualFile fmtBin = ResPlatform.findBscExecutable(m_project, sourceFile);
         if (fmtBin == null) {
             LOG.debug("No rescript binary found, format cancelled");
@@ -30,13 +43,53 @@ public final class ResFormatProcess {
         }
 
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Formatting " + sourceFile.getPath() + " for project [" + m_project + "]");
+            LOG.debug("Formatting " + sourceFile.getPath() + " via legacy bsc for project [" + m_project + "]");
         }
 
+        return formatWithLegacyBsc(fmtBin.getPath(), isInterface, code);
+    }
+
+    @VisibleForTesting
+    static @NotNull String formatWithRescriptStdin(@NotNull String rescriptBinPath, boolean isInterface, @NotNull String code) {
+        if (code.isEmpty()) {
+            return code;
+        }
+
+        ProcessBuilder processBuilder = new ProcessBuilder(rescriptBinPath, "format", "--stdin", isInterface ? ".resi" : ".res");
+        processBuilder.redirectError(ProcessBuilder.Redirect.DISCARD);
+        Process fmt = null;
+        try {
+            fmt = processBuilder.start();
+            try (OutputStream stdin = fmt.getOutputStream()) {
+                stdin.write(code.getBytes(UTF8));
+                stdin.flush();
+            }
+
+            String newText = new String(fmt.getInputStream().readAllBytes(), UTF8);
+            boolean finished = fmt.waitFor(10, TimeUnit.SECONDS);
+            if (finished && fmt.exitValue() == 0 && !newText.isEmpty()) {
+                return applyNewLineAtEOF(newText);
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.warn(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn(e);
+        } finally {
+            if (fmt != null) {
+                fmt.destroyForcibly();
+            }
+        }
+
+        // Something bad happened or syntax error occurred, keep file unchanged
+        return code;
+    }
+
+    private static @NotNull String formatWithLegacyBsc(@NotNull String fmtBinPath, boolean isInterface, @NotNull String code) {
         try (AutoDeletingTempFile tempFile = new AutoDeletingTempFile("fileToFormat", isInterface ? ".resi" : ".res")) {
             tempFile.write(code, UTF8);
 
-            ProcessBuilder processBuilder = new ProcessBuilder(fmtBin.getPath(), "-format", tempFile.getPath());
+            ProcessBuilder processBuilder = new ProcessBuilder(fmtBinPath, "-format", tempFile.getPath());
             Process fmt = null;
             try {
                 fmt = processBuilder.start();
@@ -61,14 +114,11 @@ public final class ResFormatProcess {
                                     });
                     String newText = msgBuffer.toString();
                     if (!code.isEmpty() && !newText.isEmpty()) { // additional protection
-                        boolean ensureNewLineAtEOF = EditorSettingsExternalizable.getInstance().isEnsureNewLineAtEOF();
-                        boolean addNewLine = ensureNewLineAtEOF && newText.charAt(newText.length() - 1) != '\n';
-                        return addNewLine ? newText + '\n' : newText;
+                        return applyNewLineAtEOF(newText);
                     }
                 }
             } catch (IOException | RuntimeException e) {
                 LOG.warn(e);
-
             } finally {
                 if (fmt != null) {
                     fmt.destroyForcibly();
@@ -80,5 +130,12 @@ public final class ResFormatProcess {
 
         // Something bad happened, do nothing
         return code;
+    }
+
+    private static @NotNull String applyNewLineAtEOF(@NotNull String newText) {
+        EditorSettingsExternalizable editorSettings = EditorSettingsExternalizable.getInstance();
+        boolean ensureNewLineAtEOF = editorSettings != null && editorSettings.isEnsureNewLineAtEOF();
+        boolean addNewLine = ensureNewLineAtEOF && newText.charAt(newText.length() - 1) != '\n';
+        return addNewLine ? newText + '\n' : newText;
     }
 }
