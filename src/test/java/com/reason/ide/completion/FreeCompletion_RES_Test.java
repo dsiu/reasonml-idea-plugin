@@ -209,7 +209,7 @@ public class FreeCompletion_RES_Test extends ORBasePlatformTestCase {
     }
 
     private List<String> getLookupStrings() {
-        List<String> elements = myFixture.getLookupElementStrings();
+        List<String> elements = new ArrayList<>(myFixture.getLookupElementStrings());
         elements.removeAll(List.of(ResKeywordCompletionContributor.KEYWORDS));
         return elements;
     }

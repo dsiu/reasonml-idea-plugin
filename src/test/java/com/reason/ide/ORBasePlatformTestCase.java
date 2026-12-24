@@ -71,6 +71,6 @@ public abstract class ORBasePlatformTestCase extends BasePlatformTestCase {
         myFixture.openFileInEditor(f.getVirtualFile());
         myFixture.doHighlighting();
         Document document = myFixture.getEditor().getDocument();
-        return DaemonCodeAnalyzerImpl.getLineMarkers(document, myFixture.getProject());
+        return LineMarkersPass.getDisplayedLineMarkers(document, myFixture.getProject());
     }
 }

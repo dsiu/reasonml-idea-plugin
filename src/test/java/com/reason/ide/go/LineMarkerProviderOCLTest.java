@@ -254,7 +254,7 @@ public class LineMarkerProviderOCLTest extends ORBasePlatformTestCase {
 
         myFixture.doHighlighting();
 
-        List<LineMarkerInfo<?>> lineMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
+        List<LineMarkerInfo<?>> lineMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
 
         LineMarkerInfo<?> m0 = lineMarkers.getFirst();
         assertEquals(ORIcons.IMPLEMENTED, m0.getIcon());
@@ -343,7 +343,7 @@ public class LineMarkerProviderOCLTest extends ORBasePlatformTestCase {
 
         myFixture.doHighlighting();
 
-        List<LineMarkerInfo<?>> lineMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
+        List<LineMarkerInfo<?>> lineMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
         LineMarkerInfo<?> m0 = lineMarkers.getFirst();
         assertEquals(ORIcons.IMPLEMENTING, m0.getIcon());
         assertEquals("Declare class", m0.getLineMarkerTooltip());
@@ -370,7 +370,7 @@ public class LineMarkerProviderOCLTest extends ORBasePlatformTestCase {
 
         myFixture.doHighlighting();
 
-        List<LineMarkerInfo<?>> lineMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
+        List<LineMarkerInfo<?>> lineMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
         LineMarkerInfo<?> m1 = lineMarkers.get(1);
         assertEquals("Declare method", m1.getLineMarkerTooltip());
         assertEquals(ORIcons.IMPLEMENTING, m1.getIcon());
@@ -396,11 +396,11 @@ public class LineMarkerProviderOCLTest extends ORBasePlatformTestCase {
 
         myFixture.openFileInEditor(mli.getVirtualFile());
         myFixture.doHighlighting();
-        List<LineMarkerInfo<?>> mliMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), getProject());
+        List<LineMarkerInfo<?>> mliMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), getProject());
 
         myFixture.openFileInEditor(ml.getVirtualFile());
         myFixture.doHighlighting();
-        List<LineMarkerInfo<?>> mlMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), getProject());
+        List<LineMarkerInfo<?>> mlMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), getProject());
 
         assertSize(2, mliMarkers);
         assertSize(4, mlMarkers);
@@ -455,11 +455,11 @@ public class LineMarkerProviderOCLTest extends ORBasePlatformTestCase {
 
         myFixture.openFileInEditor(mli.getVirtualFile());
         myFixture.doHighlighting();
-        List<LineMarkerInfo<?>> mliMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), getProject());
+        List<LineMarkerInfo<?>> mliMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), getProject());
 
         myFixture.openFileInEditor(ml.getVirtualFile());
         myFixture.doHighlighting();
-        List<LineMarkerInfo<?>> mlMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), getProject());
+        List<LineMarkerInfo<?>> mlMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), getProject());
 
         assertSize(2, mliMarkers);
         assertSize(6, mlMarkers);
@@ -513,7 +513,7 @@ public class LineMarkerProviderOCLTest extends ORBasePlatformTestCase {
 
         myFixture.doHighlighting();
 
-        List<LineMarkerInfo<?>> lineMarkers = DaemonCodeAnalyzerImpl.getLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
+        List<LineMarkerInfo<?>> lineMarkers = LineMarkersPass.getDisplayedLineMarkers(myFixture.getEditor().getDocument(), myFixture.getProject());
         assertSize(2, lineMarkers);
 
         // val x

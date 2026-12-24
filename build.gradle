@@ -2,7 +2,7 @@ import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
     id('java')
-    id('org.jetbrains.intellij.platform') version('2.7.1') // IntelliJ Platform Gradle Plugin
+    id('org.jetbrains.intellij.platform') version('2.20.1') // IntelliJ Platform Gradle Plugin
 }
 
 // Configure project's dependencies
@@ -31,7 +31,6 @@ dependencies {
         // Plugin Dependencies. Uses `platformPlugins` property from the gradle.properties file for plugin from JetBrains Marketplace.
         plugins(platformPlugins.split(',').collect { it.trim() })
 
-        instrumentationTools()
         pluginVerifier()
         testFramework(TestFrameworkType.Platform.INSTANCE)
         testFramework(TestFrameworkType.Plugin.Java.INSTANCE)
