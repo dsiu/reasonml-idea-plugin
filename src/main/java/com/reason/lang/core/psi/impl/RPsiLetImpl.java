@@ -189,7 +189,7 @@ public class RPsiLetImpl extends RPsiTokenStub<ORLangTypes, RPsiLet, PsiLetStub>
             List<RPsiAnnotation> annotations = ORUtil.prevAnnotations(this);
             return annotations.stream().anyMatch(annotation -> {
                 String name = annotation.getName();
-                return name != null && name.contains("react.component");
+                return name != null && (name.contains("react.component") || name.contains("jsx.component"));
             });
         }
 

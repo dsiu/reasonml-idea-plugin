@@ -456,4 +456,119 @@ public class JsxParsingTest extends ResParsingTestCase {
         assertTextEquals("p2", e.getProperties().get(1).getName());
         assertTextEquals("1", e.getProperties().get(1).getValue().getText());
     }
+
+    @Test
+    public void test_generic_jsx_autoclose() {
+        RPsiTag e = firstOfType(parseCode("let _ = <Comp<int> x=1 />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("Comp", e.getName());
+        RPsiTagStart tagStart = PsiTreeUtil.findChildOfType(e, RPsiTagStart.class);
+        assertEquals("Comp", tagStart.getNameIdentifier().getText());
+        assertSize(1, e.getProperties());
+        assertEquals("x", e.getProperties().get(0).getName());
+        assertEquals("1", e.getProperties().get(0).getValue().getText());
+    }
+
+    @Test
+    public void test_generic_jsx_multiple_type_args_with_body() {
+        RPsiTag e = firstOfType(parseCode("let _ = <Comp<string, int>> {React.string(\"hi\")} </Comp>"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("Comp", e.getName());
+        RPsiTagStart tagStart = PsiTreeUtil.findChildOfType(e, RPsiTagStart.class);
+        assertEquals("Comp", tagStart.getNameIdentifier().getText());
+        assertEquals("{React.string(\"hi\")}", PsiTreeUtil.findChildOfType(e, RPsiTagBody.class).getText());
+        assertEquals("</Comp>", PsiTreeUtil.findChildOfType(e, RPsiTagClose.class).getText());
+    }
+
+    @Test
+    public void test_generic_jsx_dotted() {
+        RPsiTag e = firstOfType(parseCode("let _ = <Mod.Comp<t> />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("Mod.Comp", e.getName());
+        RPsiTagStart tagStart = PsiTreeUtil.findChildOfType(e, RPsiTagStart.class);
+        assertEquals("Comp", tagStart.getNameIdentifier().getText());
+    }
+
+    @Test
+    public void test_generic_jsx_nested_type_args() {
+        RPsiTag e1 = firstOfType(parseCode("let _ = <Comp<array<int>> x=1 />"), RPsiTag.class);
+        assertNoParserError(e1);
+        assertEquals("Comp", e1.getName());
+        assertSize(1, e1.getProperties());
+        assertEquals("x", e1.getProperties().get(0).getName());
+        assertEquals("1", e1.getProperties().get(0).getValue().getText());
+
+        RPsiTag e2 = firstOfType(parseCode("let _ = <Comp<option<string>>> {React.string(\"hi\")} </Comp>"), RPsiTag.class);
+        assertNoParserError(e2);
+        assertEquals("Comp", e2.getName());
+        assertEquals("{React.string(\"hi\")}", PsiTreeUtil.findChildOfType(e2, RPsiTagBody.class).getText());
+        assertEquals("</Comp>", PsiTreeUtil.findChildOfType(e2, RPsiTagClose.class).getText());
+    }
+
+    @Test
+    public void test_hyphenated_jsx_autoclose_and_attr() {
+        RPsiTag e = firstOfType(parseCode("let _ = <custom-element data-id=\"1\" />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("custom-element", e.getName());
+        RPsiTagStart tagStart = PsiTreeUtil.findChildOfType(e, RPsiTagStart.class);
+        assertEquals("custom-element", tagStart.getNameIdentifier().getText());
+        assertSize(1, e.getProperties());
+        assertEquals("data-id", e.getProperties().get(0).getName());
+        assertEquals("\"1\"", e.getProperties().get(0).getValue().getText());
+    }
+
+    @Test
+    public void test_hyphenated_jsx_with_body() {
+        RPsiTag e = firstOfType(parseCode("let _ = <my-web-component> {React.string(\"hi\")} </my-web-component>"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("my-web-component", e.getName());
+        RPsiTagStart tagStart = PsiTreeUtil.findChildOfType(e, RPsiTagStart.class);
+        assertEquals("my-web-component", tagStart.getNameIdentifier().getText());
+        assertEquals("{React.string(\"hi\")}", PsiTreeUtil.findChildOfType(e, RPsiTagBody.class).getText());
+        assertEquals("</my-web-component>", PsiTreeUtil.findChildOfType(e, RPsiTagClose.class).getText());
+    }
+
+    @Test
+    public void test_hyphenated_jsx_keyword_segments() {
+        RPsiTag e = firstOfType(parseCode("let _ = <my-type-box data-for=\"x\" aria-label=\"y\" />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("my-type-box", e.getName());
+        assertSize(2, e.getProperties());
+        assertEquals("data-for", e.getProperties().get(0).getName());
+        assertEquals("\"x\"", e.getProperties().get(0).getValue().getText());
+        assertEquals("aria-label", e.getProperties().get(1).getName());
+        assertEquals("\"y\"", e.getProperties().get(1).getValue().getText());
+    }
+
+    @Test
+    public void test_dotted_jsx_autoclose() {
+        RPsiTag e = firstOfType(parseCode("let _ = <Sidebar.Provider />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("Sidebar.Provider", e.getName());
+        RPsiTagStart tagStart = PsiTreeUtil.findChildOfType(e, RPsiTagStart.class);
+        assertInstanceOf(tagStart.getNameIdentifier(), RPsiUpperTagName.class);
+        assertEquals("Provider", tagStart.getNameIdentifier().getText());
+    }
+
+    @Test
+    public void test_jsx_component_annotation() {
+        com.reason.ide.files.FileBase file = parseCode("@jsx.component\nlet make = (~name) => <div/>");
+        assertNoParserError(file);
+        assertTrue(file.isComponent());
+
+        RPsiLet let = firstOfType(file, RPsiLet.class);
+        assertTrue(let.isComponent());
+
+        RPsiInnerModule mod = firstOfType(parseCode("module X = {\n @jsx.component\n let make = (~name) => <div/>\n}"), RPsiInnerModule.class);
+        assertNoParserError(mod);
+        assertTrue(mod.isComponent());
+        assertTrue(firstOfType(mod, RPsiLet.class).isComponent());
+    }
 }

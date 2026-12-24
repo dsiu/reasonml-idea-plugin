@@ -455,9 +455,47 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void generateJsxPropertyName() {
-            remapCurrentToken(myTypes.PROPERTY_NAME)
-                    .mark(myTypes.C_TAG_PROPERTY)
-                    .setWhitespaceSkippedCallback(endJsxPropertyIfWhitespace());
+            if (isHyphenatedIdent()) {
+                mark(myTypes.C_TAG_PROPERTY);
+                PsiBuilder.Marker collapsed = myBuilder.mark();
+                advanceHyphenatedSegments();
+                collapsed.collapse(myTypes.PROPERTY_NAME);
+                setWhitespaceSkippedCallback(endJsxPropertyIfWhitespace());
+            } else {
+                remapCurrentToken(myTypes.PROPERTY_NAME)
+                        .mark(myTypes.C_TAG_PROPERTY)
+                        .setWhitespaceSkippedCallback(endJsxPropertyIfWhitespace());
+            }
+        }
+
+        private boolean isHyphenatedIdent() {
+            return rawLookup(1) == myTypes.MINUS && isHyphenSegment(rawLookup(2));
+        }
+
+        private boolean isHyphenSegment(@Nullable IElementType type) {
+            return type == myTypes.LIDENT || type == myTypes.INT_VALUE || type == myTypes.BOOL_VALUE
+                    || type == myTypes.TYPE || type == myTypes.FOR || type == myTypes.AS
+                    || type == myTypes.LIST || type == myTypes.UNIT || type == myTypes.OPEN
+                    || type == myTypes.NEW || type == myTypes.RAW || type == myTypes.DICT
+                    || type == myTypes.IF || type == myTypes.ELSE || type == myTypes.SWITCH
+                    || type == myTypes.MODULE || type == myTypes.LAZY || type == myTypes.ASYNC
+                    || type == myTypes.AWAIT || type == myTypes.TRY || type == myTypes.CATCH
+                    || type == myTypes.AND || type == myTypes.WITH || type == myTypes.WHEN
+                    || type == myTypes.WHILE || type == myTypes.REC || type == myTypes.LET
+                    || type == myTypes.EXTERNAL || type == myTypes.PRIVATE || type == myTypes.PUB
+                    || type == myTypes.PRI || type == myTypes.MUTABLE || type == myTypes.INCLUDE
+                    || type == myTypes.INHERIT || type == myTypes.ASSERT || type == myTypes.EXCEPTION
+                    || type == myTypes.RAISE || type == myTypes.CONSTRAINT || type == myTypes.VIRTUAL
+                    || type == myTypes.UNPACK || type == myTypes.NONREC || type == myTypes.DOWNTO
+                    || type == myTypes.INITIALIZER;
+        }
+
+        private void advanceHyphenatedSegments() {
+            advance(); // initial LIDENT
+            while (rawLookup(0) == myTypes.MINUS && isHyphenSegment(rawLookup(1))) {
+                advance(); // MINUS
+                advance(); // segment
+            }
         }
 
         private void parseIf() {
@@ -841,6 +879,9 @@ public class ResParser extends CommonPsiParser {
             } else if (in(myTypes.C_VARIANT_DECLARATION)) {
                 // type t = #X(array |> < <| ...
                 markScope(myTypes.C_PARAMETERS, myTypes.LT);
+            } else if (isCurrent(myTypes.C_TAG_START) || (strictlyIn(myTypes.C_PARAMETERS) && isFoundScope(myTypes.LT))) {
+                // <Comp |> < <| int> />  or  <Comp<array |> < <| int>> />
+                markScope(myTypes.C_PARAMETERS, myTypes.LT);
             }
             // If there is a lower ident just before a tag, it can’t be a jsx
             else if (rawLookup(-1) != myTypes.LIDENT) {
@@ -982,7 +1023,22 @@ public class ResParser extends CommonPsiParser {
             }
             // tag name
             else if (is(myTypes.C_TAG_START)) {
-                remapCurrentToken(myTypes.A_LOWER_TAG_NAME).wrapAtom(myTypes.CA_LOWER_SYMBOL);
+                remapCurrentToken(myTypes.A_LOWER_TAG_NAME);
+                if (isHyphenatedIdent()) {
+                    Marker atomMark = Marker.atom(myBuilder, myTypes.CA_LOWER_SYMBOL);
+                    myMarkers.push(atomMark);
+                    advanceHyphenatedSegments();
+                    atomMark.end();
+                } else {
+                    wrapAtom(myTypes.CA_LOWER_SYMBOL);
+                }
+            }
+            else if (is(myTypes.C_TAG_CLOSE) && isHyphenatedIdent()) {
+                remapCurrentToken(myTypes.A_LOWER_TAG_NAME);
+                Marker atomMark = Marker.atom(myBuilder, myTypes.CA_LOWER_SYMBOL);
+                myMarkers.push(atomMark);
+                advanceHyphenatedSegments();
+                atomMark.end();
             }
             //
             else if (is(myTypes.C_DECONSTRUCTION)) {

@@ -21,11 +21,12 @@ public class ModuleHelper {
         PsiElement componentDef = null;
         RPsiLet makeDef = null;
 
-        // JSX 3
+        // JSX 3 / JSX 4
 
-        // Try to find a React.component attribute
+        // Try to find a @react.component or @jsx.component attribute
         for (RPsiAnnotation annotation : PsiTreeUtil.getStubChildrenOfTypeAsList(element, RPsiAnnotation.class)) {
-            if ("@react.component".equals(annotation.getName())) {
+            String annotationName = annotation.getName();
+            if ("@react.component".equals(annotationName) || "@jsx.component".equals(annotationName)) {
                 return true;
             }
         }
