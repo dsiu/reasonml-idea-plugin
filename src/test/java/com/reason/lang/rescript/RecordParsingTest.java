@@ -361,4 +361,25 @@ public class RecordParsingTest extends ResParsingTestCase {
         assertEquals("...a", mixins.get(0).getText());
         assertEquals("...b", mixins.get(1).getText());
     }
+
+    @Test
+    public void test_record_literal_in_annotated_function_body() {
+        RPsiLet e = firstOfType(parseCode("let f = (x: int): { a: int } => { a: x }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertTrue(e.isFunction());
+        List<RPsiRecord> records = new ArrayList<>(PsiTreeUtil.findChildrenOfType(e.getFunction(), RPsiRecord.class));
+        assertSize(2, records);
+
+        RPsiRecord bodyRecord = records.get(1);
+        assertEquals("{ a: x }", bodyRecord.getText());
+        List<RPsiRecordField> fields = bodyRecord.getFields();
+        assertSize(1, fields);
+        assertEquals("a", fields.get(0).getName());
+        assertNotNull(fields.get(0).getValue());
+        assertEquals(myTypes.C_FIELD_VALUE, fields.get(0).getValue().getNode().getElementType());
+        assertEquals("x", fields.get(0).getValue().getText());
+        assertNull(fields.get(0).getSignature());
+        assertNull(PsiTreeUtil.findChildOfType(bodyRecord, RPsiSignature.class));
+    }
 }

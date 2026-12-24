@@ -1,7 +1,9 @@
 package com.reason.lang.rescript;
 
+import com.intellij.psi.*;
 import com.intellij.psi.util.*;
 import com.reason.ide.files.*;
+import com.reason.lang.core.*;
 import com.reason.lang.core.psi.*;
 import com.reason.lang.core.psi.impl.*;
 import org.junit.*;
@@ -643,5 +645,166 @@ public class FunctionParsingTest extends ResParsingTestCase {
         assertNotNull(make);
         assertEquals("make", make.getName());
         assertTrue(make.isFunction());
+    }
+
+    @Test
+    public void test_async_return_type_and_nested_parens() {
+        FileBase file = parseCode("""
+                let f = async ((a, b)): promise<int> => await add(a, b)
+                let g = async (x: (int, string)): promise<unit> => await send(x)
+                """);
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(2, lets);
+
+        assertTrue(lets.get(0).isFunction());
+        RPsiFunction fn1 = lets.get(0).getFunction();
+        assertEquals("async ((a, b)): promise<int> => await add(a, b)", fn1.getText());
+        assertSize(1, fn1.getParameters());
+        assertEquals("(a, b)", fn1.getParameters().get(0).getText());
+        RPsiFunctionCall call1 = PsiTreeUtil.findChildOfType(fn1, RPsiFunctionCall.class);
+        assertNotNull(call1);
+        assertEquals("add", call1.getName());
+
+        assertTrue(lets.get(1).isFunction());
+        RPsiFunction fn2 = lets.get(1).getFunction();
+        assertEquals("async (x: (int, string)): promise<unit> => await send(x)", fn2.getText());
+        assertSize(1, fn2.getParameters());
+        assertEquals("x", fn2.getParameters().get(0).getName());
+        assertEquals("(int, string)", fn2.getParameters().get(0).getSignature().getText());
+        RPsiFunctionCall call2 = PsiTreeUtil.findChildOfType(fn2, RPsiFunctionCall.class);
+        assertNotNull(call2);
+        assertEquals("send", call2.getName());
+    }
+
+    @Test
+    public void test_async_multiline_and_keyword_param() {
+        FileBase file = parseCode("""
+                let f = async
+                  x
+                  => await get(x)
+                let g = async
+                  (a, b)
+                  => await add(a, b)
+                let h = async await => await
+                """);
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(3, lets);
+
+        assertTrue(lets.get(0).isFunction());
+        assertEquals("f", lets.get(0).getName());
+
+        assertTrue(lets.get(1).isFunction());
+        assertEquals("g", lets.get(1).getName());
+
+        assertTrue(lets.get(2).isFunction());
+        RPsiFunction fn3 = lets.get(2).getFunction();
+        assertSize(1, fn3.getParameters());
+        assertEquals("await", fn3.getParameters().get(0).getName());
+        assertEquals("await", fn3.getBody().getText());
+    }
+
+    @Test
+    public void test_async_incomplete_unclosed_paren() {
+        RPsiLet e = firstOfType(parseCode("let f = async (x"), RPsiLet.class);
+        assertNotNull(e);
+        assertEquals("f", e.getName());
+        assertFalse(e.isFunction());
+        assertNull(PsiTreeUtil.findChildOfType(e, RPsiFunction.class));
+    }
+
+    @Test
+    public void test_await_non_lident_expressions() {
+        FileBase file = parseCode("""
+                let a = await (get())
+                let b = await Mod.fetch()
+                let c = await await p
+                let d = await switch x { | Some(v) => v | None => 0 }
+                """);
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(4, lets);
+
+        assertEquals("await (get())", lets.get(0).getBinding().getText());
+        RPsiFunctionCall callA = PsiTreeUtil.findChildOfType(lets.get(0).getBinding(), RPsiFunctionCall.class);
+        assertNotNull(callA);
+        assertEquals("get", callA.getName());
+
+        assertEquals("await Mod.fetch()", lets.get(1).getBinding().getText());
+        RPsiFunctionCall callB = PsiTreeUtil.findChildOfType(lets.get(1).getBinding(), RPsiFunctionCall.class);
+        assertNotNull(callB);
+        assertEquals("fetch", callB.getName());
+
+        assertEquals("await await p", lets.get(2).getBinding().getText());
+
+        assertEquals("await switch x { | Some(v) => v | None => 0 }", lets.get(3).getBinding().getText());
+        RPsiSwitch sw = PsiTreeUtil.findChildOfType(lets.get(3).getBinding(), RPsiSwitch.class);
+        assertNotNull(sw);
+        assertSize(2, sw.getPatterns());
+    }
+
+    @Test
+    public void test_await_as_identifier_in_declarations_and_jsx() {
+        FileBase file = parseCode("""
+                external await: int = "await"
+                type await = int
+                let (await, y) = pair
+                @await let a = 1
+                let _ = <Comp await=1 />
+                let _ = <Comp prop={await fetch()} />
+                """);
+        assertNoParserError(file);
+
+        RPsiExternal ext = firstOfType(file, RPsiExternal.class);
+        assertNotNull(ext);
+        assertEquals("await", ext.getName());
+
+        RPsiType type = firstOfType(file, RPsiType.class);
+        assertNotNull(type);
+        assertEquals("await", type.getName());
+
+        RPsiAnnotation ann = firstOfType(file, RPsiAnnotation.class);
+        assertNotNull(ann);
+        assertEquals("@await", ann.getName());
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(4, lets);
+        assertTrue(lets.get(0).isDeconstruction());
+        List<PsiElement> names = lets.get(0).getDeconstructedElements();
+        assertSize(2, names);
+        assertEquals("await", names.get(0).getText());
+        assertEquals("y", names.get(1).getText());
+        assertEquals("a", lets.get(1).getName());
+
+        RPsiTag tag1 = PsiTreeUtil.findChildOfType(lets.get(2), RPsiTag.class);
+        assertNotNull(tag1);
+        assertSize(1, tag1.getProperties());
+        assertEquals("await", tag1.getProperties().get(0).getName());
+        assertEquals("1", tag1.getProperties().get(0).getValue().getText());
+
+        RPsiTag tag2 = PsiTreeUtil.findChildOfType(lets.get(3), RPsiTag.class);
+        assertNotNull(tag2);
+        assertSize(1, tag2.getProperties());
+        assertEquals("prop", tag2.getProperties().get(0).getName());
+        assertEquals("{await fetch()}", tag2.getProperties().get(0).getValue().getText());
+        RPsiFunctionCall fetchCall = PsiTreeUtil.findChildOfType(tag2.getProperties().get(0), RPsiFunctionCall.class);
+        assertNotNull(fetchCall);
+        assertEquals("fetch", fetchCall.getName());
+    }
+
+    @Test
+    public void test_string_only_block_not_js_object() {
+        RPsiLet e = firstOfType(parseCode("let f = () => { \"hello\" }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("f", e.getName());
+        assertTrue(e.isFunction());
+        RPsiFunction fn = e.getFunction();
+        assertEquals("{ \"hello\" }", fn.getBody().getText());
+        assertNull(PsiTreeUtil.findChildOfType(fn.getBody(), RPsiJsObject.class));
     }
 }

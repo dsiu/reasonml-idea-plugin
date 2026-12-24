@@ -121,4 +121,17 @@ public class JsObjectParsingTest extends ResParsingTestCase {
         assertSize(3, fields);
         assertInstanceOf(fields.getFirst().getValue().getFirstChild(), RPsiJsObject.class);
     }
+
+    @Test
+    public void test_multiline_colon_after_string_key() {
+        RPsiLet e = firstOfType(parseCode("let o = { \"a\"\n : 1 }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiJsObject object = PsiTreeUtil.findChildOfType(e.getBinding(), RPsiJsObject.class);
+        assertNotNull(object);
+        List<RPsiObjectField> fields = new ArrayList<>(object.getFields());
+        assertSize(1, fields);
+        assertEquals("a", fields.getFirst().getName());
+        assertEquals("1", fields.getFirst().getValue().getText());
+    }
 }

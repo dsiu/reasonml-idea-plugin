@@ -571,4 +571,40 @@ public class JsxParsingTest extends ResParsingTestCase {
         assertTrue(mod.isComponent());
         assertTrue(firstOfType(mod, RPsiLet.class).isComponent());
     }
+
+    @Test
+    public void test_hyphenated_jsx_valueless_and_multi_segment_attrs() {
+        RPsiTag e = firstOfType(parseCode("let _ = <custom-element data-active data-test-id=\"1\" />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("custom-element", e.getName());
+        assertSize(2, e.getProperties());
+        assertEquals("data-active", e.getProperties().get(0).getName());
+        assertNull(e.getProperties().get(0).getValue());
+        assertEquals("data-test-id", e.getProperties().get(1).getName());
+        assertEquals("\"1\"", e.getProperties().get(1).getValue().getText());
+    }
+
+    @Test
+    public void test_hyphenated_jsx_numeric_and_bool_segments() {
+        RPsiTag e = firstOfType(parseCode("let _ = <grid-2 data-col-1=\"a\" data-true=\"b\" />"), RPsiTag.class);
+        assertNoParserError(e);
+
+        assertEquals("grid-2", e.getName());
+        assertSize(2, e.getProperties());
+        assertEquals("data-col-1", e.getProperties().get(0).getName());
+        assertEquals("\"a\"", e.getProperties().get(0).getValue().getText());
+        assertEquals("data-true", e.getProperties().get(1).getName());
+        assertEquals("\"b\"", e.getProperties().get(1).getValue().getText());
+    }
+
+    @Test
+    public void test_jsx_component_non_make_let() {
+        com.reason.ide.files.FileBase file = parseCode("@jsx.component\nlet helper = (~x) => <div/>");
+        assertNoParserError(file);
+
+        RPsiLet let = firstOfType(file, RPsiLet.class);
+        assertEquals("helper", let.getName());
+        assertFalse(let.isComponent());
+    }
 }

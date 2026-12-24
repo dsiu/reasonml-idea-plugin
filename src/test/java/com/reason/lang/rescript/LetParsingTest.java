@@ -462,4 +462,23 @@ public class LetParsingTest extends ResParsingTestCase {
         assertSize(1, calls.get(1).getParameters());
         assertEquals("A.B.make", calls.get(1).getParameters().get(0).getText());
     }
+
+    @Test
+    public void test_todo_macro_with_message_and_dotted() {
+        FileBase file = parseCode("let a = %todo(\"later\")\nlet b = %a.b\nlet c = 1");
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(3, lets);
+        assertEquals("a", lets.get(0).getName());
+        assertEquals("b", lets.get(1).getName());
+        assertEquals("c", lets.get(2).getName());
+        assertEquals("1", lets.get(2).getBinding().getText());
+
+        List<RPsiMacro> macros = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, RPsiMacro.class));
+        assertSize(2, macros);
+        assertEquals("%todo", macros.get(0).getName());
+        assertEquals("%todo(\"later\")", macros.get(0).getText());
+        assertEquals("%a.b", macros.get(1).getName());
+    }
 }

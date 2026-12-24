@@ -381,4 +381,34 @@ public class SwitchParsingTest extends ResParsingTestCase {
         assertEquals("x\n  :> targetType", e.getBinding().getText());
         assertEquals("targetType", PsiTreeUtil.findChildOfType(e.getBinding(), RPsiSignature.class).getText());
     }
+
+    @Test
+    public void test_coercion_multiline_after_operator() {
+        FileBase f = parseCode("let y = x :>\n  targetType\nlet z = 1");
+        assertNoParserError(f);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(f, RPsiLet.class);
+        assertSize(2, lets);
+        assertNull(lets.get(0).getSignature());
+        assertEquals("x :>\n  targetType", lets.get(0).getBinding().getText());
+        RPsiSignature sig = PsiTreeUtil.findChildOfType(lets.get(0).getBinding(), RPsiSignature.class);
+        assertNotNull(sig);
+        assertEquals("targetType", sig.getText());
+        assertEquals("z", lets.get(1).getName());
+    }
+
+    @Test
+    public void test_coercion_multiline_after_function_call() {
+        FileBase f = parseCode("let y = fn(a)\n  :> targetType\nlet z = 1");
+        assertNoParserError(f);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(f, RPsiLet.class);
+        assertSize(2, lets);
+        assertNull(lets.get(0).getSignature());
+        assertEquals("fn(a)\n  :> targetType", lets.get(0).getBinding().getText());
+        RPsiSignature sig = PsiTreeUtil.findChildOfType(lets.get(0).getBinding(), RPsiSignature.class);
+        assertNotNull(sig);
+        assertEquals("targetType", sig.getText());
+        assertEquals("z", lets.get(1).getName());
+    }
 }

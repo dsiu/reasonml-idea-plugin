@@ -332,4 +332,23 @@ public class VariantDeclarationParsingTest extends ResParsingTestCase {
         assertEquals("Circle", declarations.get(0).getVariant().getText());
         assertEquals("Square", declarations.get(1).getVariant().getText());
     }
+
+    @Test
+    public void test_annotation_after_type_alias() {
+        var file = parseCode("type t = int\n@genType\nlet x = 1");
+        assertNoParserError(file);
+
+        RPsiType t = ORUtil.findImmediateFirstChildOfClass(file, RPsiType.class);
+        RPsiAnnotation a = ORUtil.findImmediateFirstChildOfClass(file, RPsiAnnotation.class);
+        RPsiLet l = ORUtil.findImmediateFirstChildOfClass(file, RPsiLet.class);
+
+        assertNotNull(t);
+        assertNotNull(a);
+        assertNotNull(l);
+        assertEquals("t", t.getName());
+        assertEquals("int", t.getBinding().getText());
+        assertNull(PsiTreeUtil.findChildOfType(t, RPsiAnnotation.class));
+        assertEquals("@genType", a.getName());
+        assertEquals("x", l.getName());
+    }
 }
