@@ -1,0 +1,638 @@
+package com.reason.ide;
+
+import com.intellij.application.options.*;
+import com.intellij.codeInsight.daemon.impl.*;
+import com.intellij.execution.filters.*;
+import com.intellij.execution.process.*;
+import com.intellij.lang.annotation.*;
+import com.intellij.openapi.editor.*;
+import com.intellij.openapi.fileEditor.*;
+import com.intellij.openapi.vfs.*;
+import com.intellij.openapi.vfs.newvfs.impl.*;
+import com.intellij.psi.*;
+import com.intellij.psi.util.*;
+import com.reason.comp.*;
+import com.reason.comp.bs.*;
+import com.reason.comp.rescript.*;
+import com.reason.ide.annotations.*;
+import com.reason.ide.console.rescript.*;
+import com.reason.ide.format.*;
+import com.reason.ide.js.*;
+import org.jetbrains.annotations.*;
+import org.junit.*;
+
+import javax.swing.*;
+import java.io.*;
+import java.nio.charset.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/**
+ * Headless real-IntelliJ end-to-end integration test covering PR-1 through PR-10
+ * against IntelliJ's real PSI/highlighting/completion/navigation/config/icon services
+ * and a real ReScript v12.3.1 installation (when available via RESCRIPT_V12_PROTO).
+ */
+@SuppressWarnings("ConstantConditions")
+public class RescriptV12EndToEndIdeTest extends ORBasePlatformTestCase {
+    @Override
+    protected @NotNull String getTestDataPath() {
+        return "src/test/testData/com/reason/lang";
+    }
+
+    private static @Nullable Path resolveRealRescriptProtoDir() {
+        String envPath = System.getProperty("rescript.v12.proto.dir");
+        if (envPath == null || envPath.isBlank()) {
+            envPath = System.getenv("RESCRIPT_V12_PROTO");
+        }
+        if (envPath == null || envPath.isBlank()) {
+            return null;
+        }
+        Path candidate = Paths.get(envPath);
+        String platformPkg = ORPlatform.getRescriptPlatformPackage();
+        if (platformPkg == null) {
+            return null;
+        }
+        Path rescriptExe = candidate.resolve("node_modules").resolve(platformPkg).resolve("bin").resolve("rescript.exe");
+        return Files.isRegularFile(rescriptExe) ? candidate : null;
+    }
+
+    private static void safeDeleteTempProject(@NotNull Path tempDir) {
+        try {
+            // Unlink symlinked node_modules BEFORE deleting tempDir so the shared proto node_modules is untouched
+            Files.deleteIfExists(tempDir.resolve("node_modules"));
+        } catch (IOException ignored) {
+            // Best-effort cleanup
+        }
+        com.intellij.openapi.util.io.FileUtil.delete(tempDir.toFile());
+    }
+
+    private static void assertNoHighlightErrors(@NotNull List<HighlightInfo> highlights) {
+        List<HighlightInfo> errors = highlights.stream()
+                .filter(h -> h.getSeverity() == HighlightSeverity.ERROR)
+                .toList();
+        assertTrue(
+                "Expected zero HighlightSeverity.ERROR diagnostics, got: " + errors,
+                errors.isEmpty());
+    }
+
+    private static void assertNoPsiErrors(@NotNull PsiFile psiFile) {
+        Collection<PsiErrorElement> errors = PsiTreeUtil.findChildrenOfType(psiFile, PsiErrorElement.class);
+        assertTrue(
+                "Expected zero PsiErrorElement nodes in " + psiFile.getName() + ", got: "
+                        + errors.stream().map(e -> e.getErrorDescription() + " at '" + e.getText() + "'").toList(),
+                errors.isEmpty());
+    }
+
+    private static void assertHyperlinkLocation(
+            @NotNull OpenFileHyperlinkInfo link,
+            @NotNull VirtualFile expectedFile,
+            int expectedZeroBasedLine,
+            int expectedZeroBasedColumn) {
+        OpenFileDescriptor descriptor = link.getDescriptor();
+        assertNotNull("OpenFileHyperlinkInfo should have a descriptor", descriptor);
+        assertEquals(expectedFile, descriptor.getFile());
+        int actualLine;
+        int actualColumn;
+        if (descriptor.getLine() >= 0) {
+            actualLine = descriptor.getLine();
+            actualColumn = descriptor.getColumn();
+        } else {
+            int offset = descriptor.getOffset();
+            assertTrue("Expected valid offset in OpenFileDescriptor, got: " + offset, offset >= 0);
+            Document doc = FileDocumentManager.getInstance().getDocument(expectedFile);
+            assertNotNull("Document should be available for " + expectedFile.getName(), doc);
+            actualLine = doc.getLineNumber(offset);
+            actualColumn = offset - doc.getLineStartOffset(actualLine);
+        }
+        assertEquals("0-based line for " + expectedFile.getName(), expectedZeroBasedLine, actualLine);
+        assertEquals("0-based column for " + expectedFile.getName(), expectedZeroBasedColumn, actualColumn);
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-1: rescript.json v12 schema, ORCompilerConfigManager, JsIconProvider
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_pr1_rescript_json_config_manager_and_js_icons() {
+        String rescriptJson = """
+                {
+                  "name": "v12-e2e-app",
+                  "sources": [
+                    { "dir": "src", "subdirs": true },
+                    { "dir": "test", "type": "dev" }
+                  ],
+                  "dependencies": ["@rescript/core", "@rescript/react"],
+                  "dev-dependencies": ["rescript-vitest"],
+                  "compiler-flags": ["-open", "RescriptCore", "-w", "+A-42"],
+                  "jsx": {
+                    "version": 4,
+                    "mode": "automatic",
+                    "preserve": true,
+                    "module": "react"
+                  },
+                  "experimental-features": {
+                    "LetUnwrap": true
+                  },
+                  "warnings": {
+                    "number": "+A-42-48",
+                    "error": "+101"
+                  },
+                  "suffix": ".res.mjs",
+                  "external-stdlib": "@rescript/runtime"
+                }
+                """;
+
+        VirtualFile configVf = myFixture.addFileToProject("rescript.json", rescriptJson).getVirtualFile();
+        PsiFile srcFile = myFixture.addFileToProject("src/App.res", "let x = 1\n");
+
+        ORCompilerConfigManager configManager = getProject().getService(ORCompilerConfigManager.class);
+        BsConfig config = configManager.getConfig(configVf);
+        assertNotNull("ORCompilerConfigManager.getConfig() should parse v12 rescript.json", config);
+
+        assertEquals("v12-e2e-app", config.getName());
+        assertContainsElements(config.getDependencies(), "@rescript/core", "@rescript/react");
+        assertContainsElements(config.getDevDependencies(), "rescript-vitest");
+        assertContainsElements(config.getBscFlags(), "-open", "RescriptCore", "-w", "+A-42");
+        assertContainsElements(config.getOpenedDeps(), "RescriptCore");
+        assertEquals("4", config.getJsxVersion());
+        assertEquals("automatic", config.getJsxMode());
+        assertEquals("react", config.getJsxModule());
+        assertTrue(config.isJsxPreserve());
+        assertTrue(config.isUncurried());
+        assertTrue(config.isLetUnwrapEnabled());
+        assertTrue(config.isExperimentalFeatureEnabled("LetUnwrap"));
+        assertEquals("+A-42-48", config.getWarningsNumber());
+        assertEquals("+101", config.getWarningsError());
+        assertEquals(".res.mjs", config.getSuffix());
+        assertEquals("@rescript/runtime", config.getExternalStdlib());
+
+        BsConfig nearest = configManager.getNearestConfig(srcFile);
+        assertSame("getNearestConfig should return the same cached BsConfig", config, nearest);
+
+        // JsIconProvider on .res.mjs, .bs.js, .res.js, .res.cjs vs plain .js
+        PsiFile resMjs = myFixture.addFileToProject("src/App.res.mjs", "export const x = 1;\n");
+        PsiFile bsJs = myFixture.addFileToProject("src/Legacy.bs.js", "export const y = 2;\n");
+        PsiFile resJs = myFixture.addFileToProject("src/Mod.res.js", "export const z = 3;\n");
+        PsiFile resCjs = myFixture.addFileToProject("src/Common.res.cjs", "exports.w = 4;\n");
+        PsiFile plainJs = myFixture.addFileToProject("src/Plain.js", "export const p = 5;\n");
+
+        JsIconProvider iconProvider = new JsIconProvider();
+        Icon resMjsIcon = iconProvider.getIcon(resMjs, 0);
+        Icon bsJsIcon = iconProvider.getIcon(bsJs, 0);
+        Icon resJsIcon = iconProvider.getIcon(resJs, 0);
+        Icon resCjsIcon = iconProvider.getIcon(resCjs, 0);
+        Icon plainJsIcon = iconProvider.getIcon(plainJs, 0);
+
+        assertEquals(ORIcons.BS_FILE, resMjsIcon);
+        assertEquals(ORIcons.BS_FILE, bsJsIcon);
+        assertEquals(ORIcons.BS_FILE, resJsIcon);
+        assertEquals(ORIcons.BS_FILE, resCjsIcon);
+        assertNull("Plain .js files should not receive ReScript JS icon", plainJsIcon);
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-2: Real rescript@12.3.1 binary discovery, -V version, stdin formatting
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_pr2_real_v12_binary_discovery_version_and_formatting() throws IOException {
+        Path protoDir = resolveRealRescriptProtoDir();
+        Assume.assumeTrue("Skipping external-binary test: rescript@12.3.1 not found", protoDir != null);
+
+        Path tempDir = Files.createTempDirectory("rescript-v12-e2e-pr2").toRealPath();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toString(), protoDir.toRealPath().toString());
+        try {
+            Files.createSymbolicLink(tempDir.resolve("node_modules"), protoDir.resolve("node_modules"));
+            Files.createDirectories(tempDir.resolve("src"));
+            Files.writeString(tempDir.resolve("rescript.json"), """
+                    {
+                      "name": "e2e-pr2",
+                      "sources": [{ "dir": "src", "subdirs": true }],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs",
+                      "jsx": { "version": 4 }
+                    }
+                    """, StandardCharsets.UTF_8);
+
+            String unformatted = "let   x=1+2\nlet   add=(a,b)=>a+b\n";
+            Path srcPath = Files.writeString(tempDir.resolve("src/Fmt.res"), unformatted, StandardCharsets.UTF_8);
+
+            VirtualFile rootVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(tempDir);
+            assertNotNull(rootVf);
+            rootVf.refresh(false, true);
+
+            VirtualFile srcVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(srcPath);
+            assertNotNull(srcVf);
+
+            // Binary discovery
+            VirtualFile rescriptBin = ResPlatform.findRescriptExecutable(getProject(), srcVf);
+            assertNotNull("ResPlatform.findRescriptExecutable should find v12 native binary", rescriptBin);
+            assertTrue("Expected rescript.exe, got: " + rescriptBin.getPath(), rescriptBin.getName().equals("rescript.exe"));
+
+            VirtualFile bscBin = ResPlatform.findBscExecutable(getProject(), srcVf);
+            assertNotNull("ResPlatform.findBscExecutable should find v12 bsc binary", bscBin);
+            assertTrue("Expected bsc.exe, got: " + bscBin.getPath(), bscBin.getName().equals("bsc.exe"));
+
+            // Version detection via -V
+            ResCompiler compiler = getProject().getService(ResCompiler.class);
+            String fullVersion = compiler.getFullVersion(srcVf);
+            assertEquals("rescript 12.3.1", fullVersion);
+
+            // Formatting via ResFormatProcess
+            ResFormatProcess formatProcess = getProject().getService(ResFormatProcess.class);
+            String formatted = formatProcess.format(srcVf, false, unformatted);
+            assertEquals("let x = 1 + 2\nlet add = (a, b) => a + b\n", formatted);
+
+            // Formatting via IntelliJ's ORPostFormatProcessor on real PsiFile
+            PsiFile psiFile = PsiManager.getInstance(getProject()).findFile(srcVf);
+            assertNotNull(psiFile);
+            PsiElement processed = new ORPostFormatProcessor().processElement(psiFile, CodeStyle.getSettings(psiFile));
+            assertEquals("let x = 1 + 2\nlet add = (a, b) => a + b\n", processed.getText());
+        } finally {
+            safeDeleteTempProject(tempDir);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-3: Real rescript build + ResErrorAnnotator + RescriptConsoleFilter
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_pr3_real_v12_build_annotator_and_console_filter() throws Exception {
+        Path protoDir = resolveRealRescriptProtoDir();
+        Assume.assumeTrue("Skipping external-binary test: rescript@12.3.1 not found", protoDir != null);
+
+        Path tempDir = Files.createTempDirectory("rescript-v12-e2e-pr3").toRealPath();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toString(), protoDir.toRealPath().toString());
+        try {
+            Files.createSymbolicLink(tempDir.resolve("node_modules"), protoDir.resolve("node_modules"));
+            Files.createDirectories(tempDir.resolve("src"));
+            Files.writeString(tempDir.resolve("rescript.json"), """
+                    {
+                      "name": "e2e-pr3",
+                      "sources": [{ "dir": "src", "subdirs": true }],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs",
+                      "jsx": { "version": 4 }
+                    }
+                    """, StandardCharsets.UTF_8);
+
+            Path validPath = Files.writeString(
+                    tempDir.resolve("src/Valid.res"),
+                    "let answer: int = 42\n",
+                    StandardCharsets.UTF_8);
+            Path warnPath = Files.writeString(
+                    tempDir.resolve("src/UnusedWarn.res"),
+                    "let compute = () => {\n  let unusedVar = 123\n  42\n}\n",
+                    StandardCharsets.UTF_8);
+
+            String platformPkg = ORPlatform.getRescriptPlatformPackage();
+            assertNotNull(platformPkg);
+            Path rescriptExe = tempDir.resolve("node_modules").resolve(platformPkg).resolve("bin").resolve("rescript.exe");
+
+            // Initial build with valid + warning modules -> succeeds and writes lib/bs/compiler-info.json
+            ProcessBuilder initialPb = new ProcessBuilder(rescriptExe.toString(), "build");
+            initialPb.directory(tempDir.toFile());
+            initialPb.redirectErrorStream(true);
+            Process initialProc = initialPb.start();
+            String initialBuildOutput = new String(initialProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue("initial rescript build timed out", initialProc.waitFor(30, TimeUnit.SECONDS));
+            assertEquals("Initial build should succeed. Output:\n" + initialBuildOutput, 0, initialProc.exitValue());
+
+            // Verify lib/bs/compiler-info.json was produced by v12 build
+            assertTrue(
+                    "Expected lib/bs/compiler-info.json after v12 build. Build output:\n" + initialBuildOutput,
+                    Files.isRegularFile(tempDir.resolve("lib/bs/compiler-info.json")));
+
+            // Add a type-error module and run real `rescript build` again
+            Path errPath = Files.writeString(
+                    tempDir.resolve("src/TypeErr.res"),
+                    "let bad: int = \"not_an_int\"\n",
+                    StandardCharsets.UTF_8);
+
+            ProcessBuilder errPb = new ProcessBuilder(rescriptExe.toString(), "build");
+            errPb.directory(tempDir.toFile());
+            errPb.redirectErrorStream(true);
+            Process buildProc = errPb.start();
+            String errBuildOutput = new String(buildProc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue("rescript build timed out", buildProc.waitFor(30, TimeUnit.SECONDS));
+            Assert.assertNotEquals("Expected non-zero exit code due to TypeErr.res", 0, buildProc.exitValue());
+
+            String combinedBuildOutput = initialBuildOutput + "\n" + errBuildOutput;
+
+            // Refresh VFS
+            VirtualFile rootVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(tempDir);
+            assertNotNull(rootVf);
+            rootVf.refresh(false, true);
+
+            VirtualFile validVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(validPath);
+            VirtualFile warnVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(warnPath);
+            VirtualFile errVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(errPath);
+            assertNotNull(validVf);
+            assertNotNull(warnVf);
+            assertNotNull(errVf);
+
+            // Resolve compiler via real ORCompilerManager
+            ORCompilerManager compilerManager = getProject().getService(ORCompilerManager.class);
+            ORResolvedCompiler<?> resolved = compilerManager.getCompiler(validVf);
+            assertNotNull("ORCompilerManager.getCompiler should resolve v12 ResResolvedCompiler", resolved);
+            assertInstanceOf(resolved, ResResolvedCompiler.class);
+            ResResolvedCompiler resCompiler = (ResResolvedCompiler) resolved;
+
+            // 1. Valid module -> 0 diagnostics
+            myFixture.openFileInEditor(validVf);
+            PsiFile validPsi = PsiManager.getInstance(getProject()).findFile(validVf);
+            assertNotNull(validPsi);
+            ORErrorAnnotator.InitialInfo<ResResolvedCompiler> validInit =
+                    ResErrorAnnotator.collectInformation(resCompiler, myFixture.getEditor(), validPsi);
+            assertNotNull("collectInformation should succeed for Valid.res", validInit);
+            ORErrorAnnotator.AnnotationResult validResult = ResErrorAnnotator.doAnnotate(validInit);
+            assertNotNull(validResult);
+            assertEmpty("Valid.res should have zero compiler diagnostics", validResult.outputInfo());
+
+            // 2. Type-error module -> 1 error diagnostic with exact line/col
+            myFixture.openFileInEditor(errVf);
+            PsiFile errPsi = PsiManager.getInstance(getProject()).findFile(errVf);
+            assertNotNull(errPsi);
+            ORErrorAnnotator.InitialInfo<ResResolvedCompiler> errInit =
+                    ResErrorAnnotator.collectInformation(resCompiler, myFixture.getEditor(), errPsi);
+            assertNotNull("collectInformation should succeed for TypeErr.res", errInit);
+            ORErrorAnnotator.AnnotationResult errResult = ResErrorAnnotator.doAnnotate(errInit);
+            assertNotNull(errResult);
+            assertSize(1, errResult.outputInfo());
+            OutputInfo errInfo = errResult.outputInfo().getFirst();
+            assertTrue("TypeErr.res diagnostic should be an error", errInfo.isError);
+            assertEquals(1, errInfo.lineStart);
+            assertEquals(16, errInfo.colStart);
+            assertEquals(27, errInfo.colEnd);
+            assertTrue("Unexpected error message: " + errInfo.message, errInfo.message.contains("string"));
+
+            // 3. Unused-variable warning module -> 1 warning diagnostic with exact line/col
+            myFixture.openFileInEditor(warnVf);
+            PsiFile warnPsi = PsiManager.getInstance(getProject()).findFile(warnVf);
+            assertNotNull(warnPsi);
+            ORErrorAnnotator.InitialInfo<ResResolvedCompiler> warnInit =
+                    ResErrorAnnotator.collectInformation(resCompiler, myFixture.getEditor(), warnPsi);
+            assertNotNull("collectInformation should succeed for UnusedWarn.res", warnInit);
+            ORErrorAnnotator.AnnotationResult warnResult = ResErrorAnnotator.doAnnotate(warnInit);
+            assertNotNull(warnResult);
+            assertSize(1, warnResult.outputInfo());
+            OutputInfo warnInfo = warnResult.outputInfo().getFirst();
+            assertFalse("UnusedWarn.res diagnostic should be a warning (isError == false)", warnInfo.isError);
+            assertEquals(2, warnInfo.lineStart);
+            assertEquals(7, warnInfo.colStart);
+            assertEquals(15, warnInfo.colEnd);
+            assertTrue("Unexpected warning message: " + warnInfo.message, warnInfo.message.contains("unusedVar"));
+
+            // 4. RescriptConsoleFilter on real `rescript build` output (ANSI-decoded like ConsoleViewImpl) -> clickable OpenFileHyperlinkInfo
+            AnsiEscapeDecoder ansiDecoder = new AnsiEscapeDecoder();
+            StringBuilder plainBuildOutput = new StringBuilder();
+            ansiDecoder.escapeText(combinedBuildOutput, ProcessOutputTypes.STDOUT, (chunk, attributes) -> plainBuildOutput.append(chunk));
+
+            RescriptConsoleFilter consoleFilter = new RescriptConsoleFilter(getProject());
+            List<OpenFileHyperlinkInfo> errLinks = new ArrayList<>();
+            List<OpenFileHyperlinkInfo> warnLinks = new ArrayList<>();
+            int offset = 0;
+            for (String rawLine : plainBuildOutput.toString().split("\n")) {
+                String lineWithNewline = rawLine + "\n";
+                offset += lineWithNewline.length();
+                Filter.Result filterResult = consoleFilter.applyFilter(lineWithNewline, offset);
+                if (filterResult != null) {
+                    for (Filter.ResultItem item : filterResult.getResultItems()) {
+                        if (item.getHyperlinkInfo() instanceof OpenFileHyperlinkInfo openLink) {
+                            OpenFileDescriptor descriptor = openLink.getDescriptor();
+                            if (descriptor != null) {
+                                if (errVf.equals(descriptor.getFile())) {
+                                    errLinks.add(openLink);
+                                } else if (warnVf.equals(descriptor.getFile())) {
+                                    warnLinks.add(openLink);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            assertFalse(
+                    "RescriptConsoleFilter should produce OpenFileHyperlinkInfo for TypeErr.res from real build output:\n" + plainBuildOutput,
+                    errLinks.isEmpty());
+            assertHyperlinkLocation(errLinks.getFirst(), errVf, 0, 15);
+
+            assertFalse(
+                    "RescriptConsoleFilter should produce OpenFileHyperlinkInfo for UnusedWarn.res from real build output:\n" + plainBuildOutput,
+                    warnLinks.isEmpty());
+            assertHyperlinkLocation(warnLinks.getFirst(), warnVf, 1, 6);
+        } finally {
+            safeDeleteTempProject(tempDir);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-5 through PR-10: All v11/v12 syntax together -> zero highlight errors
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_pr5_to_pr10_v12_syntax_highlighting_zero_errors() {
+        myFixture.addFileToProject("rescript.json", """
+                {
+                  "name": "v12-syntax-e2e",
+                  "jsx": { "version": 4, "preserve": true },
+                  "experimental-features": { "LetUnwrap": true }
+                }
+                """);
+
+        String v12Code = """
+                "use server"
+
+                // PR-5: Operators, regex, polyvariants, bigint, tagged template
+                let power = 2.0 ** 8.0
+                let bits = (~~~1 ||| 2 &&& 3 ^^^ 4) << 1 >> 1 >>> 1
+                let re = /a\\/b/gi
+                let polyStr = #"foo-bar"
+                let polyInt = #123
+                let big = 123n
+                let a = 10
+                let query = sql`x=${a + 1}`
+
+                // PR-6: async/await, optional record fields, exotic identifiers, templates
+                type opts = {a?: int, b: string}
+                let opt = Some(1)
+                let recVal = {a: ?opt, b: `hello ${"world"}`}
+                let \\"foo-bar" = 1
+                let fetchData = async () => {
+                  let v = await Promise.resolve(42)
+                  v
+                }
+
+                // PR-7: Record/array/variant/pattern spreads, subtype coercion, external inline records
+                type baseRec = {a: int, b: string}
+                let baseVal = {a: 1, b: "ok"}
+                let updatedRec = {...baseVal, a: 2}
+                let arr1 = [1, 2, 3]
+                let arr2 = [...arr1, 4]
+                type baseVariant = | A | B(int)
+                type extVariant = | ...baseVariant | C(string)
+                let firstOrZero = arr =>
+                  switch arr {
+                  | [head, ...rest] => head
+                  | [] => 0
+                  }
+                let coerced = (baseVal :> {a: int, b: string})
+                external makeObj: {a: int, b?: string} => {c: float} = "makeObj"
+
+                // PR-8: Dict literals and dict pattern matching
+                let name = "alice"
+                let userDict = dict{"name": name, "role": "admin"}
+                let extractName = d =>
+                  switch d {
+                  | dict{"name": n} => n
+                  | _ => "unknown"
+                  }
+
+                // PR-9: @jsx.component, generic JSX, hyphenated custom elements
+                module Comp = {
+                  @jsx.component
+                  let make = (~x: int) => <div />
+                }
+                @jsx.component
+                let make = (~title: string) => {
+                  <div>
+                    <Comp<int> x=1 />
+                    <custom-element data-id="1" />
+                  </div>
+                }
+
+                // PR-10: let?, directives, %todo, dynamic import, import attributes, @unboxed/@tag
+                @module("./data.json", {with: {type: "json"}})
+                external jsonData: JSON.t = "default"
+
+                @unboxed
+                type unboxedVal =
+                  | Str(string)
+                  | Num(int)
+
+                @tag("kind")
+                type taggedVal =
+                  | First({x: int})
+                  | Second({y: string})
+
+                let loadDynamic = async () => {
+                  let fn = await import(Comp.make)
+                  fn
+                }
+
+                let unwrapDemo = (getOpt, getPair) => {
+                  let? x = getOpt()
+                  let? (p, q) = getPair(x)
+                  Some(p + q)
+                }
+
+                let notYet = %todo
+                let notYetWithMsg = %todo("implement later")
+                """;
+
+        PsiFile file = myFixture.configureByText("V12AllFeatures.res", v12Code);
+        assertNoPsiErrors(file);
+        assertNoHighlightErrors(myFixture.doHighlighting());
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-9 & PR-10: @jsx.component completion + Go to Declaration
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_pr9_jsx_component_completion_and_goto_declaration() {
+        myFixture.configureByFiles("pervasives.ml");
+        myFixture.addFileToProject("rescript.json", """
+                {
+                  "name": "v12-completion-e2e",
+                  "jsx": { "version": 4 }
+                }
+                """);
+        myFixture.addFileToProject("Card.res", """
+                @jsx.component
+                let make = (~title: string, ~onClose=?) => <div />
+                """);
+        myFixture.addFileToProject("GenericComp.res", """
+                @jsx.component
+                let make = (~value: 'a, ~label=?) => <div />
+                """);
+
+        // 1. @jsx.component prop completion
+        myFixture.configureByText("UseCard.res", "let _ = <Card <caret> />");
+        myFixture.completeBasic();
+        List<String> cardCompletions = myFixture.getLookupElementStrings();
+        assertNotNull(cardCompletions);
+        assertContainsElements(cardCompletions, "key", "ref", "title", "onClose");
+
+        // 2. Generic JSX <GenericComp<int> ... /> prop completion
+        myFixture.configureByText("UseGeneric.res", "let _ = <GenericComp<int> <caret> />");
+        myFixture.completeBasic();
+        List<String> genericCompletions = myFixture.getLookupElementStrings();
+        assertNotNull(genericCompletions);
+        assertContainsElements(genericCompletions, "key", "ref", "value", "label");
+
+        // 3. Go to Declaration resolves standard bound variable
+        myFixture.configureByText("NavStandard.res", """
+                let targetValue = 42
+                let computed = targetValue<caret> + 1
+                """);
+        PsiElement resolvedStd = getNavigationElementAtCaret();
+        assertNotNull("Go to Declaration should resolve standard let binding", resolvedStd);
+        assertEquals("targetValue", ((PsiNamedElement) resolvedStd).getName());
+
+        // 4. Go to Declaration resolves let? unwrapped variable
+        myFixture.configureByText("NavLetUnwrap.res", """
+                let run = getOpt => {
+                  let? unwrapped = getOpt()
+                  Some(unwrapped<caret>)
+                }
+                """);
+        PsiElement resolvedUnwrap = getNavigationElementAtCaret();
+        assertNotNull("Go to Declaration should resolve let? bound variable", resolvedUnwrap);
+        assertEquals("unwrapped", ((PsiNamedElement) resolvedUnwrap).getName());
+    }
+
+    // -------------------------------------------------------------------------
+    // Backward compatibility: ReasonML (.re) and OCaml (.ml) highlighting
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_backward_compatibility_reasonml_and_ocaml_highlighting() {
+        String reasonCode = """
+                module Greeter = {
+                  type user = {
+                    name: string,
+                    age: int,
+                  };
+
+                  let greet = (u: user) =>
+                    switch (u.age) {
+                    | 0 => "newborn"
+                    | _ => "hello " ++ u.name
+                    };
+                };
+
+                let result = Greeter.greet({name: "Alice", age: 30});
+                """;
+        PsiFile reFile = myFixture.configureByText("Compat.re", reasonCode);
+        assertNoPsiErrors(reFile);
+        assertNoHighlightErrors(myFixture.doHighlighting());
+
+        String ocamlCode = """
+                module Math = struct
+                  type pair = { x : int; y : int }
+
+                  let sum p =
+                    match p with
+                    | { x; y } -> x + y
+                end
+
+                let total = Math.sum { Math.x = 10; y = 20 }
+                """;
+        PsiFile mlFile = myFixture.configureByText("Compat.ml", ocamlCode);
+        assertNoPsiErrors(mlFile);
+        assertNoHighlightErrors(myFixture.doHighlighting());
+    }
+}
