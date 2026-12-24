@@ -17,7 +17,12 @@ repositories {
 java.sourceCompatibility = 21.0
 
 // Dependencies are managed with Gradle version catalog - read more: https://docs.gradle.org/current/userguide/platforms.html#sub:version-catalog
+configurations {
+    jflex
+}
+
 dependencies {
+    jflex('org.jetbrains.intellij.deps.jflex:jflex:1.9.2')
     testRuntimeOnly('org.opentest4j:opentest4j:1.3.0')
     testImplementation('junit:junit:4.13.2')
 
@@ -75,4 +80,38 @@ runIde {
     // MAVEN_CACHE C:\Users\hgiraud\scoop\persist\maven\.m2
     // MAVEN_HOME  C:\Users\hgiraud\scoop\apps\maven\current
     // MAVEN_REPOSITORY C:\Users\hgiraud\scoop\persist\maven\.m2\repository
+}
+
+tasks.register('generateResLexer', JavaExec) {
+    group = 'generation'
+    description = 'Generates ResFlexLexer.java from Rescript.flex using IntelliJ-tweaked JFlex 1.9.2'
+    classpath = configurations.jflex
+    mainClass = 'jflex.Main'
+    def flexFile = layout.projectDirectory.file('src/main/java/com/reason/lang/rescript/Rescript.flex')
+    def outputDir = layout.projectDirectory.dir('src/main/java/com/reason/lang/rescript')
+    def outputFile = outputDir.file('ResFlexLexer.java')
+    def skeletonFile = layout.buildDirectory.file('jflex/idea-flex.skeleton')
+    workingDir = outputDir.asFile
+    inputs.file(flexFile)
+    outputs.file(outputFile)
+    doFirst {
+        def skelOut = skeletonFile.get().asFile
+        skelOut.parentFile.mkdirs()
+        def jflexJar = classpath.files.find { it.name.startsWith('jflex-') && it.name.endsWith('.jar') }
+        if (jflexJar == null) {
+            throw new GradleException('Could not locate jflex jar on jflex configuration classpath')
+        }
+        new java.util.zip.ZipFile(jflexJar).withCloseable { zip ->
+            def entry = zip.getEntry('jflex/idea-flex.skeleton')
+            if (entry == null) {
+                throw new GradleException('Could not find jflex/idea-flex.skeleton in ' + jflexJar)
+            }
+            skelOut.bytes = zip.getInputStream(entry).bytes
+        }
+        args('--skel', skelOut.absolutePath, '--nobak', '-d', '.', flexFile.asFile.name)
+    }
+}
+
+tasks.named('compileJava') {
+    mustRunAfter(tasks.named('generateResLexer'))
 }
