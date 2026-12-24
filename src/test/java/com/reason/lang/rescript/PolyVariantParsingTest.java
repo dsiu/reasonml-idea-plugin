@@ -88,4 +88,27 @@ public class PolyVariantParsingTest extends ResParsingTestCase {
         assertNoParserError(t);
         assertSize(3, PsiTreeUtil.findChildrenOfType(t, RPsiVariantDeclaration.class));
     }
+
+    @Test
+    public void test_string_and_int_polyvariants_in_switch_and_escaped() {
+        RPsiSwitch s = firstOfType(parseCode("switch x { | #\"a\\\"b\" => 1 | #200 => 2 | _ => 0 }"), RPsiSwitch.class);
+        assertNoParserError(s);
+
+        List<RPsiPatternMatch> patterns = s.getPatterns();
+        assertSize(3, patterns);
+
+        RPsiLowerSymbol pv0 = PsiTreeUtil.findChildOfType(patterns.get(0), RPsiLowerSymbol.class);
+        assertNotNull(pv0);
+        assertEquals("#\"a\\\"b\"", pv0.getText());
+        assertEquals(myTypes.POLY_VARIANT, pv0.getNode().getElementType());
+        assertEquals("1", patterns.get(0).getBody().getText());
+
+        RPsiLowerSymbol pv1 = PsiTreeUtil.findChildOfType(patterns.get(1), RPsiLowerSymbol.class);
+        assertNotNull(pv1);
+        assertEquals("#200", pv1.getText());
+        assertEquals(myTypes.POLY_VARIANT, pv1.getNode().getElementType());
+        assertEquals("2", patterns.get(1).getBody().getText());
+
+        assertEquals("0", patterns.get(2).getBody().getText());
+    }
 }

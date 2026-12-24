@@ -112,5 +112,54 @@ public class OperatorAndRegexParsingTest extends ResParsingTestCase {
         assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.OBJECT).length);
         assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.METHOD).length);
         assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.REF).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.IN).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.ASR).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.CLASS).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.FUNCTOR).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.LAND).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.LOR).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.LSL).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.LSR).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.LXOR).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.MOD).length);
+        assertEquals(0, highlighter.getTokenHighlights(ResTypes.INSTANCE.OR).length);
+    }
+
+    @Test
+    public void test_bitwise_shifts_in_function_call_args() {
+        PsiFile file = parseCode("let r = fn(y >> 1, z >>> 1)");
+        assertNoParserError(file);
+
+        RPsiFunctionCall call = PsiTreeUtil.findChildOfType(file, RPsiFunctionCall.class);
+        assertNotNull(call);
+        List<RPsiParameterReference> params = call.getParameters();
+        assertSize(2, params);
+        assertEquals("y >> 1", params.get(0).getText());
+        assertEquals("z >>> 1", params.get(1).getText());
+    }
+
+    @Test
+    public void test_removed_ocaml_keywords_in_records_dot_access_and_jsx() {
+        PsiFile file = parseCode("""
+                let cfg = {ref: 1, method: "GET"}
+                let v = obj.ref
+                let el = <div ref={r} method="POST" match={m} option={o} />
+                """);
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(3, lets);
+
+        RPsiRecord record = ORUtil.findImmediateFirstChildOfClass(lets.get(0).getBinding(), RPsiRecord.class);
+        assertNotNull(record);
+        assertSize(2, record.getFields());
+        assertEquals("ref", record.getFields().get(0).getName());
+        assertEquals("method", record.getFields().get(1).getName());
+
+        assertEquals("obj.ref", lets.get(1).getBinding().getText());
+
+        RPsiTag tag = PsiTreeUtil.findChildOfType(lets.get(2).getBinding(), RPsiTag.class);
+        assertNotNull(tag);
+        assertSize(4, tag.getProperties());
     }
 }

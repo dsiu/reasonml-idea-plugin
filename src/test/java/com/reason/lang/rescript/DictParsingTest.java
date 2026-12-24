@@ -1,7 +1,10 @@
 package com.reason.lang.rescript;
 
+import com.intellij.openapi.fileTypes.*;
+import com.intellij.psi.*;
 import com.intellij.psi.util.*;
 import com.reason.ide.files.*;
+import com.reason.ide.highlight.*;
 import com.reason.lang.core.*;
 import com.reason.lang.core.psi.*;
 import com.reason.lang.core.psi.impl.*;
@@ -314,5 +317,42 @@ public class DictParsingTest extends ResParsingTestCase {
         assertNotNull(sw);
         assertEquals("dict", sw.getCondition().getText());
         assertSize(2, sw.getPatterns());
+    }
+
+    @Test
+    public void test_dict_syntax_highlighting() {
+        SyntaxHighlighter highlighter = new ResSyntaxHighlighterFactory().getSyntaxHighlighter(null, null);
+        assertEquals(ORSyntaxHighlighter.KEYWORD_, highlighter.getTokenHighlights(ResTypes.INSTANCE.DICT)[0]);
+    }
+
+    @Test
+    public void test_await_dict() {
+        RPsiLet e = firstOfType(parseCode("let fn = async () => await dict{\"a\": 1}"), RPsiLet.class);
+        assertNoParserError(e);
+
+        PsiElement[] awaitTokens = PsiTreeUtil.collectElements(e, el -> el.getNode().getElementType() == myTypes.AWAIT);
+        assertEquals(1, awaitTokens.length);
+        assertFalse(awaitTokens[0] instanceof RPsiLowerSymbol);
+        assertFalse(awaitTokens[0].getParent() instanceof RPsiLowerSymbol);
+
+        RPsiJsObject dict = PsiTreeUtil.findChildOfType(e, RPsiJsObject.class);
+        assertNotNull(dict);
+        assertEquals("dict{\"a\": 1}", dict.getText());
+    }
+
+    @Test
+    public void test_let_dict_destructuring() {
+        RPsiLet e = firstOfType(parseCode("let dict{\"a\": x, \"b\": Some(y)} = d"), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiJsObject dictPattern = PsiTreeUtil.findChildOfType(e, RPsiJsObject.class);
+        assertNotNull(dictPattern);
+        List<RPsiObjectField> fields = dictPattern.getFields();
+        assertSize(2, fields);
+        assertEquals("a", fields.get(0).getName());
+        assertEquals("x", fields.get(0).getValue().getText());
+        assertEquals("b", fields.get(1).getName());
+        assertEquals("Some(y)", fields.get(1).getValue().getText());
+        assertEquals("d", e.getBinding().getText());
     }
 }

@@ -19,7 +19,10 @@ public class ResLexerTest {
     }
 
     private static List<Token> lex(String input) {
-        ResLexer lexer = new ResLexer();
+        return lex(new ResLexer(), input);
+    }
+
+    private static List<Token> lex(ResLexer lexer, String input) {
         lexer.start(input);
         List<Token> tokens = new ArrayList<>();
         while (lexer.getTokenType() != null) {
@@ -30,8 +33,12 @@ public class ResLexerTest {
     }
 
     private static List<IElementType> lexNonWhitespaceTypes(String input) {
+        return lexNonWhitespaceTypes(new ResLexer(), input);
+    }
+
+    private static List<IElementType> lexNonWhitespaceTypes(ResLexer lexer, String input) {
         List<IElementType> types = new ArrayList<>();
-        for (Token token : lex(input)) {
+        for (Token token : lex(lexer, input)) {
             if (token.type != TokenType.WHITE_SPACE && token.type != T.EOL) {
                 types.add(token.type);
             }
@@ -450,6 +457,172 @@ public class ResLexerTest {
         assertEquals(
                 List.of(T.LIDENT, T.LBRACE, T.RBRACE),
                 lexNonWhitespaceTypes("dict_foo{}")
+        );
+        assertEquals(
+                List.of(T.EXTERNAL, T.LIDENT, T.COLON, T.LIDENT, T.EQ, T.STRING_VALUE),
+                lexNonWhitespaceTypes("external dict: int = \"dict\"")
+        );
+    }
+
+    @Test
+    public void test_template_deep_nesting_resizes_stack() {
+        int depth = 10;
+        StringBuilder input = new StringBuilder();
+        List<IElementType> expected = new ArrayList<>();
+        for (int i = 0; i < depth; i++) {
+            input.append("`${");
+            expected.add(T.JS_STRING_OPEN);
+            expected.add(T.DOLLAR);
+            expected.add(T.LBRACE);
+        }
+        input.append("x");
+        expected.add(T.LIDENT);
+        for (int i = 0; i < depth; i++) {
+            input.append("}`");
+            expected.add(T.RBRACE);
+            expected.add(T.JS_STRING_CLOSE);
+        }
+        input.append(" let after = 2");
+        expected.addAll(List.of(T.LET, T.LIDENT, T.EQ, T.INT_VALUE));
+
+        assertEquals(expected, lexNonWhitespaceTypes(input.toString()));
+    }
+
+    @Test
+    public void test_lexer_reuse_resets_state_after_unterminated_constructs() {
+        ResLexer lexer = new ResLexer();
+
+        lex(lexer, "`${x");
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.INT_VALUE),
+                lexNonWhitespaceTypes(lexer, "let a = 1")
+        );
+
+        lex(lexer, "/[a");
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.REGEX_VALUE),
+                lexNonWhitespaceTypes(lexer, "let r = /ok/g")
+        );
+
+        lex(lexer, "/* \"unclosed");
+        assertEquals(
+                List.of(T.MULTI_COMMENT, T.LET, T.LIDENT, T.EQ, T.INT_VALUE),
+                lexNonWhitespaceTypes(lexer, "/* ok */ let b = 2")
+        );
+    }
+
+    @Test
+    public void test_single_line_comment_preserves_div_state() {
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.SINGLE_COMMENT, T.REGEX_VALUE),
+                lexNonWhitespaceTypes("let r = // c\n/abc/g")
+        );
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.INT_VALUE, T.SINGLE_COMMENT, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("let x = 10 // c\n/ 2")
+        );
+    }
+
+    @Test
+    public void test_division_after_additional_value_tokens() {
+        assertEquals(
+                List.of(T.LBRACE, T.LIDENT, T.COLON, T.INT_VALUE, T.RBRACE, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("{a: 1} / 2")
+        );
+        assertEquals(
+                List.of(T.FLOAT_VALUE, T.SLASH, T.FLOAT_VALUE),
+                lexNonWhitespaceTypes("1.5 / 2.0")
+        );
+        assertEquals(
+                List.of(T.UIDENT, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("Foo / 2")
+        );
+        assertEquals(
+                List.of(T.STRING_VALUE, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("\"a\" / 2")
+        );
+        assertEquals(
+                List.of(T.JS_STRING_OPEN, T.STRING_VALUE, T.JS_STRING_CLOSE, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("`a` / 2")
+        );
+        assertEquals(
+                List.of(T.REGEX_VALUE, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("/a/ / 2")
+        );
+        assertEquals(
+                List.of(T.LT, T.LIDENT, T.TAG_AUTO_CLOSE, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("<div /> / 2")
+        );
+    }
+
+    @Test
+    public void test_standalone_dollar_outside_template() {
+        assertEquals(List.of(new Token(T.DOLLAR, "$")), lex("$"));
+    }
+
+    @Test
+    public void test_template_edge_cases() {
+        assertTemplatePlainBody("`cost $5\n$foo`", true, "cost $5\n$foo");
+        assertTemplatePlainBody("`price$`", true, "price$");
+        assertTemplatePlainBody("`$$`", true, "$$");
+        assertTemplatePlainBody("`unterminated", false, "unterminated");
+        assertTemplatePlainBody("`trailing\\", false, "trailing\\");
+    }
+
+    private static void assertTemplatePlainBody(String input, boolean closed, String expectedBody) {
+        List<Token> tokens = lex(input);
+        assertTrue("Expected at least 2 tokens for " + input, tokens.size() >= 2);
+        assertEquals(new Token(T.JS_STRING_OPEN, "`"), tokens.get(0));
+        int bodyEnd = closed ? tokens.size() - 1 : tokens.size();
+        if (closed) {
+            assertEquals(new Token(T.JS_STRING_CLOSE, "`"), tokens.get(tokens.size() - 1));
+        }
+        StringBuilder body = new StringBuilder();
+        for (int i = 1; i < bodyEnd; i++) {
+            assertEquals(T.STRING_VALUE, tokens.get(i).type);
+            body.append(tokens.get(i).text);
+        }
+        assertEquals(expectedBody, body.toString());
+    }
+
+    @Test
+    public void test_regex_edge_cases() {
+        assertEquals(List.of(new Token(T.REGEX_VALUE, "/\\[a/g")), lex("/\\[a/g"));
+        assertEquals(List.of(new Token(T.REGEX_VALUE, "/[a\\]/]/g")), lex("/[a\\]/]/g"));
+
+        List<Token> eolTokens = lex("let r = /unterminated\nlet x = 1");
+        int regexIdx = -1;
+        for (int i = 0; i < eolTokens.size(); i++) {
+            if (eolTokens.get(i).type == T.REGEX_VALUE) {
+                regexIdx = i;
+                break;
+            }
+        }
+        assertTrue("Expected REGEX_VALUE token", regexIdx >= 0);
+        assertEquals("/unterminated", eolTokens.get(regexIdx).text);
+        assertEquals(new Token(T.EOL, "\n"), eolTokens.get(regexIdx + 1));
+
+        List<Token> eofTokens = lex("let r = /unterminated");
+        assertEquals(new Token(T.REGEX_VALUE, "/unterminated"), eofTokens.get(eofTokens.size() - 1));
+    }
+
+    @Test
+    public void test_polyvariant_edge_cases() {
+        List<Token> valid = lex("#\"\" #0xFF #1_000");
+        assertEquals(
+                List.of(
+                        new Token(T.POLY_VARIANT, "#\"\""),
+                        new Token(TokenType.WHITE_SPACE, " "),
+                        new Token(T.POLY_VARIANT, "#0xFF"),
+                        new Token(TokenType.WHITE_SPACE, " "),
+                        new Token(T.POLY_VARIANT, "#1_000")
+                ),
+                valid
+        );
+
+        assertEquals(
+                List.of(T.SHARP, T.STRING_VALUE),
+                lexNonWhitespaceTypes("#\"abc\n")
         );
     }
 

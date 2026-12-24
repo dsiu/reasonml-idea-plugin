@@ -200,4 +200,11 @@ public class StringTemplateParsingTest extends ResParsingTestCase {
         assertEquals("a", ternary.getThenExpression().getText());
         assertEquals("b", ternary.getElseExpression().getText());
     }
+
+    @Test
+    public void test_unterminated_interpolation_at_eof() {
+        PsiFile file = parseCode("let _ = `unterminated ${x");
+        assertNotNull(file);
+        assertNull(PsiTreeUtil.findChildOfType(file, RPsiInterpolationReference.class));
+    }
 }
