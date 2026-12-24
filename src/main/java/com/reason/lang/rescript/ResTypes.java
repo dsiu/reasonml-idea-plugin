@@ -306,5 +306,6 @@ public class ResTypes extends ORLangTypes {
         BITWISE_LSL = new ORTokenElementType("BITWISE_LSL", ResLanguage.INSTANCE);
         BITWISE_ASR = new ORTokenElementType("BITWISE_ASR", ResLanguage.INSTANCE);
         BITWISE_LSR = new ORTokenElementType("BITWISE_LSR", ResLanguage.INSTANCE);
+        DICT = new ORTokenElementType("DICT", ResLanguage.INSTANCE);
     }
 }

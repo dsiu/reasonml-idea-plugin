@@ -198,10 +198,13 @@ public class ResParser extends CommonPsiParser {
                 }
                 // { ... }
                 // list{ ... }
+                // dict{ ... }
                 else if (tokenType == myTypes.LBRACE) {
                     parseLBrace();
                 } else if (tokenType == myTypes.LIST) {
                     parseList();
+                } else if (tokenType == myTypes.DICT) {
+                    parseDict();
                 } else if (tokenType == myTypes.RBRACE) {
                     parseRBrace();
                 }
@@ -350,6 +353,7 @@ public class ResParser extends CommonPsiParser {
                     || next == myTypes.CHAR_VALUE
                     || next == myTypes.JS_STRING_OPEN
                     || next == myTypes.LIST
+                    || next == myTypes.DICT
                     || next == myTypes.PERCENT
                     || next == myTypes.UNIT
                     || next == myTypes.REGEX_VALUE
@@ -410,6 +414,14 @@ public class ResParser extends CommonPsiParser {
                 markScope(myTypes.C_SCOPED_EXPR, myTypes.LBRACE)
                         .advance().advance()
                         .markHolder(myTypes.H_COLLECTION_ITEM); // Needed to roll back to individual item in collection
+            }
+        }
+
+        private void parseDict() {
+            if (lookAhead(1) == myTypes.LBRACE) {
+                // |>dict<| { ... }
+                markScope(myTypes.C_JS_OBJECT, myTypes.LBRACE)
+                        .advance().advance();
             }
         }
 

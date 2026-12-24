@@ -295,4 +295,5 @@ public abstract class ORLangTypes extends ORTypes {
     public ORTokenElementType BITWISE_LSL;
     public ORTokenElementType BITWISE_ASR;
     public ORTokenElementType BITWISE_LSR;
+    public ORTokenElementType DICT;
 }

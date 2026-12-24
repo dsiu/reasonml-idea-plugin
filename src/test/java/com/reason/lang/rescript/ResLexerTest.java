@@ -395,6 +395,65 @@ public class ResLexerTest {
     }
 
     @Test
+    public void test_dict_contextual_keyword() {
+        // dict followed immediately by { is lexed as DICT
+        assertEquals(
+                List.of(T.DICT, T.LBRACE, T.RBRACE),
+                lexNonWhitespaceTypes("dict{}")
+        );
+        assertEquals(
+                List.of(
+                        T.DICT, T.LBRACE, T.STRING_VALUE, T.COLON,
+                        T.DICT, T.LBRACE, T.STRING_VALUE, T.COLON, T.INT_VALUE, T.RBRACE,
+                        T.RBRACE
+                ),
+                lexNonWhitespaceTypes("dict{\"a\": dict{\"b\": 1}}")
+        );
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.DICT, T.LBRACE, T.RBRACE),
+                lexNonWhitespaceTypes("let dict = dict{}")
+        );
+        assertEquals(
+                List.of(T.LET, T.DICT, T.LBRACE, T.STRING_VALUE, T.COLON, T.LIDENT, T.RBRACE, T.EQ, T.LIDENT),
+                lexNonWhitespaceTypes("let dict{\"a\": x} = d")
+        );
+
+        // dict NOT followed immediately by { remains LIDENT
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.INT_VALUE),
+                lexNonWhitespaceTypes("let dict = 1")
+        );
+        assertEquals(
+                List.of(T.TYPE, T.LIDENT, T.EQ, T.LIDENT, T.LT, T.LIDENT, T.GT),
+                lexNonWhitespaceTypes("type t = dict<int>")
+        );
+        assertEquals(
+                List.of(T.UIDENT, T.DOT, T.LIDENT, T.LPAREN, T.LIDENT, T.COMMA, T.STRING_VALUE, T.RPAREN),
+                lexNonWhitespaceTypes("Dict.get(dict, \"a\")")
+        );
+        assertEquals(
+                List.of(T.LBRACE, T.LIDENT, T.COLON, T.INT_VALUE, T.RBRACE),
+                lexNonWhitespaceTypes("{dict: 1}")
+        );
+        assertEquals(
+                List.of(
+                        T.SWITCH, T.LIDENT, T.LBRACE,
+                        T.PIPE, T.DICT, T.LBRACE, T.STRING_VALUE, T.COLON, T.LIDENT, T.RBRACE, T.ARROW, T.LIDENT,
+                        T.RBRACE
+                ),
+                lexNonWhitespaceTypes("switch dict { | dict{\"a\": a} => a }")
+        );
+        assertEquals(
+                List.of(T.IF, T.LIDENT, T.LBRACE, T.INT_VALUE, T.RBRACE),
+                lexNonWhitespaceTypes("if dict { 1 }")
+        );
+        assertEquals(
+                List.of(T.LIDENT, T.LBRACE, T.RBRACE),
+                lexNonWhitespaceTypes("dict_foo{}")
+        );
+    }
+
+    @Test
     public void test_throughput_10k_lines_baseline() {
         String corpus = buildCorpus(10_000);
         int lineCount = countLines(corpus);

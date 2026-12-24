@@ -129,6 +129,7 @@ ESCAPE_CHAR= {ESCAPE_BACKSLASH} | {ESCAPE_SINGLE_QUOTE} | {ESCAPE_LF} | {ESCAPE_
     "lazy"        { yybegin(INITIAL); return types.LAZY; }
     "let"         { yybegin(IN_LOWER_DECLARATION); return types.LET; }
     "list"        { yybegin(INITIAL_DIV); return types.LIST; }
+    "dict" / "{"  { yybegin(INITIAL_DIV); return types.DICT; }
     "module"      { yybegin(INITIAL); return types.MODULE; }
     "mutable"     { yybegin(INITIAL); return types.MUTABLE; }
     "new"         { yybegin(INITIAL); return types.NEW; }
@@ -265,6 +266,7 @@ ESCAPE_CHAR= {ESCAPE_BACKSLASH} | {ESCAPE_SINGLE_QUOTE} | {ESCAPE_LF} | {ESCAPE_
   "rec"         { return types.REC; }
   "\\"          { return types.BACKSLASH; }
   "_"           { return types.UNDERSCORE; }
+  "dict" / "{"  { yybegin(INITIAL_DIV); return types.DICT; }
   {LIDENT}      { yybegin(INITIAL_DIV); return types.LIDENT; }
   {WHITE_SPACE} { return WHITE_SPACE; }
   {EOL}         { return types.EOL; }
