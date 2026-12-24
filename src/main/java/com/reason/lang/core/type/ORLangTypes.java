@@ -286,4 +286,13 @@ public abstract class ORLangTypes extends ORTypes {
     public ORTokenElementType JS_STRING_OPEN;
     public ORTokenElementType JS_STRING_CLOSE;
     public ORTokenElementType UNDERSCORE;
+    public ORTokenElementType REGEX_VALUE;
+    public ORTokenElementType STAR_STAR;
+    public ORTokenElementType BITWISE_NOT;
+    public ORTokenElementType BITWISE_OR;
+    public ORTokenElementType BITWISE_AND;
+    public ORTokenElementType BITWISE_XOR;
+    public ORTokenElementType BITWISE_LSL;
+    public ORTokenElementType BITWISE_ASR;
+    public ORTokenElementType BITWISE_LSR;
 }

@@ -110,6 +110,10 @@ public class ResParser extends CommonPsiParser {
                         }
                     } else if (is(myTypes.C_INTERPOLATION_REF) && tokenType == myTypes.RBRACE) {
                         popEnd().advance();
+                    } else if (is(myTypes.C_INTERPOLATION_REF) && tokenType == myTypes.LBRACE) {
+                        markScope(myTypes.C_SCOPED_EXPR, myTypes.LBRACE);
+                    } else if (is(myTypes.C_INTERPOLATION_REF) && tokenType == myTypes.JS_STRING_OPEN) {
+                        parseTemplateStringOpen();
                     } else if (tokenType == myTypes.LBRACE || tokenType == myTypes.RBRACE) {   // not a ref
                         remapCurrentToken(myTypes.STRING_VALUE);
                     }
@@ -125,14 +129,6 @@ public class ResParser extends CommonPsiParser {
                     parseWith();
                 } else if (tokenType == myTypes.ARROW) {
                     parseArrow();
-                } else if (tokenType == myTypes.REF) {
-                    parseRef();
-                } else if (tokenType == myTypes.METHOD) {
-                    parseMethod();
-                } else if (tokenType == myTypes.OPTION) {
-                    parseOption();
-                } else if (tokenType == myTypes.MATCH) {
-                    parseMatch();
                 } else if (tokenType == myTypes.TRY) {
                     parseTry();
                 } else if (tokenType == myTypes.CATCH) {
@@ -216,6 +212,10 @@ public class ResParser extends CommonPsiParser {
                     parseLtSlash();
                 } else if (tokenType == myTypes.GT) {
                     parseGt();
+                } else if (tokenType == myTypes.BITWISE_ASR) {
+                    parseGtClose(2);
+                } else if (tokenType == myTypes.BITWISE_LSR) {
+                    parseGtClose(3);
                 } else if (tokenType == myTypes.TAG_AUTO_CLOSE) {
                     parseGtAutoClose();
                 }
@@ -245,6 +245,10 @@ public class ResParser extends CommonPsiParser {
                 } else {
                     myBuilder.advanceLexer();
                 }
+            }
+
+            if (is(myTypes.C_INTERPOLATION_REF)) {
+                dropLatest();
             }
         }
 
@@ -328,47 +332,10 @@ public class ResParser extends CommonPsiParser {
             }
         }
 
-        private void parseRef() {
-            if (rawLookup(-1) == myTypes.DOT) {
-                // .ref   not a keyword
-                remapCurrentToken(myTypes.LIDENT);
-            } else if (isCurrent(myTypes.C_RECORD_EXPR)) {
-                // { |>x<| ...
-                remapCurrentToken(myTypes.LIDENT).
-                        mark(myTypes.C_RECORD_FIELD).wrapAtom(myTypes.CA_LOWER_SYMBOL);
-            } else if (strictlyIn(myTypes.C_TAG_START)) {
-                remapCurrentToken(myTypes.PROPERTY_NAME).mark(myTypes.C_TAG_PROPERTY);
-            }
-        }
-
-        private void parseMethod() {
-            if (is(myTypes.C_RECORD_EXPR)) {
-                remapCurrentToken(myTypes.LIDENT).
-                        mark(myTypes.C_RECORD_FIELD).wrapAtom(myTypes.CA_LOWER_SYMBOL);
-            }
-        }
-
         private void generateJsxPropertyName() {
             remapCurrentToken(myTypes.PROPERTY_NAME)
                     .mark(myTypes.C_TAG_PROPERTY)
                     .setWhitespaceSkippedCallback(endJsxPropertyIfWhitespace());
-        }
-
-        private void parseOption() {
-            if (strictlyIn(myTypes.C_TAG_START)) {
-                generateJsxPropertyName();
-            } else {
-                mark(myTypes.C_OPTION).advance();
-                if (getTokenType() == myTypes.LPAREN) {
-                    updateScopeToken(myTypes.LPAREN).advance();
-                }
-            }
-        }
-
-        private void parseMatch() {
-            if (strictlyIn(myTypes.C_TAG_START)) {
-                generateJsxPropertyName();
-            }
         }
 
         private void parseIf() {
@@ -728,8 +695,7 @@ public class ResParser extends CommonPsiParser {
             else if (rawLookup(-1) != myTypes.LIDENT) {
                 // Can be a symbol or a JSX tag
                 IElementType nextTokenType = rawLookup(1);
-                if (nextTokenType == myTypes.LIDENT || nextTokenType == myTypes.UIDENT || nextTokenType == myTypes.OPTION) {
-                    // Note that option is a keyword but also a JSX keyword !
+                if (nextTokenType == myTypes.LIDENT || nextTokenType == myTypes.UIDENT) {
                     mark(myTypes.C_TAG)
                             .markScope(myTypes.C_TAG_START, myTypes.LT);
                 } else if (nextTokenType == myTypes.GT) {
@@ -745,35 +711,67 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void parseGt() {
-            if (isCurrent(myTypes.C_TAG_PROP_VALUE)) {
-                // ?prop=value |> > <| ...
-                popEndUntil(myTypes.C_TAG_PROP_VALUE).popEnd().popEnd();
-            } else if (is(myTypes.C_TAG_PROPERTY)) {
-                // ?prop |> > <| ...
-                popEnd();
-            }
+            parseGtClose(1);
+        }
 
-            if (strictlyInAny(myTypes.C_PARAMETERS, myTypes.C_SCOPED_EXPR, myTypes.C_TAG_START, myTypes.C_TAG_CLOSE)) {
-                if (isFound(myTypes.C_PARAMETERS)) {
-                    if (isFoundScope(myTypes.LT)) {
-                        // type x< ... |> ><|
-                        popEndUntilFoundIndex().advance().end();
-                    }
-                } else if (isFound(myTypes.C_SCOPED_EXPR)) {
-                    if (isFoundScope(myTypes.LT)) {
-                        popEndUntilFoundIndex().advance().popEnd();
-                        if (strictlyIn(myTypes.C_OPTION)) {
-                            // option < ... |> > <| ...
-                            popEnd();
+        private void parseGtClose(int count) {
+            boolean advanced = false;
+            for (int i = 0; i < count; i++) {
+                if (isCurrent(myTypes.C_TAG_PROP_VALUE)) {
+                    // ?prop=value |> > <| ...
+                    popEndUntil(myTypes.C_TAG_PROP_VALUE).popEnd().popEnd();
+                } else if (is(myTypes.C_TAG_PROPERTY)) {
+                    // ?prop |> > <| ...
+                    popEnd();
+                }
+
+                if (strictlyInAny(myTypes.C_PARAMETERS, myTypes.C_SCOPED_EXPR, myTypes.C_TAG_START, myTypes.C_TAG_CLOSE)) {
+                    if (isFound(myTypes.C_PARAMETERS)) {
+                        if (isFoundScope(myTypes.LT)) {
+                            // type x< ... |> ><|
+                            popEndUntilFoundIndex();
+                            if (!advanced) {
+                                advance();
+                                advanced = true;
+                            }
+                            end();
+                        } else {
+                            break;
                         }
+                    } else if (isFound(myTypes.C_SCOPED_EXPR)) {
+                        if (isFoundScope(myTypes.LT)) {
+                            popEndUntilFoundIndex();
+                            if (!advanced) {
+                                advance();
+                                advanced = true;
+                            }
+                            popEnd();
+                            if (is(myTypes.C_OPTION)) {
+                                // option < ... |> > <| ...
+                                popEnd();
+                            }
+                        } else {
+                            break;
+                        }
+                    } else if (isFound(myTypes.C_TAG_START)) {
+                        // <Comp ... |> ><|
+                        popEndUntilFoundIndex();
+                        if (!advanced) {
+                            advance();
+                            advanced = true;
+                        }
+                        end();
+                        mark(myTypes.C_TAG_BODY);
+                    } else if (isFound(myTypes.C_TAG_CLOSE)) {
+                        // </Comp ... |> ><|
+                        if (!advanced) {
+                            advance();
+                            advanced = true;
+                        }
+                        popEndUntil(myTypes.C_TAG).end();
                     }
-                } else if (isFound(myTypes.C_TAG_START)) {
-                    // <Comp ... |> ><|
-                    popEndUntilFoundIndex().advance().end();
-                    mark(myTypes.C_TAG_BODY);
-                } else if (isFound(myTypes.C_TAG_CLOSE)) {
-                    // </Comp ... |> ><|
-                    advance().popEndUntil(myTypes.C_TAG).end();
+                } else {
+                    break;
                 }
             }
         }
@@ -863,6 +861,11 @@ public class ResParser extends CommonPsiParser {
                         // a ternary ::  |>x<| ? ...
                         wrapAtom(myTypes.CA_LOWER_SYMBOL);
                         parseTernary(1);
+                    }
+                } else if ("option".equals(getTokenText()) && (nextElementType == myTypes.LT || nextElementType == myTypes.LPAREN)) {
+                    mark(myTypes.C_OPTION).advance();
+                    if (getTokenType() == myTypes.LPAREN) {
+                        updateScopeToken(myTypes.LPAREN).advance();
                     }
                 } else if (nextElementType == myTypes.LPAREN && !is(myTypes.C_MACRO_NAME)) { // a function call
                     // |>x<| ( ...

@@ -111,4 +111,21 @@ public class StringTemplateParsingTest extends ResParsingTestCase {
         assertEquals("rowStart", refs.get(0).getText());
         assertEquals("colStart", refs.get(1).getText());
     }
+
+    @Test
+    public void test_nested_braces_and_escapes() {
+        RPsiInterpolation e = firstOfType(parseCode("let _ = `val=${{a: 1}.a} and \\`escaped\\` and \\${notRef}`"), RPsiInterpolation.class);
+        assertNoParserError(e);
+        List<RPsiInterpolationReference> refs = ORUtil.findImmediateChildrenOfClass(e, RPsiInterpolationReference.class);
+        assertSize(1, refs);
+        assertEquals("{a: 1}.a", refs.get(0).getText());
+    }
+
+    @Test
+    public void test_expression_in_interpolation() {
+        RPsiInterpolation e = firstOfType(parseCode("let _ = `sum=${a + fn(b)}`"), RPsiInterpolation.class);
+        assertNoParserError(e);
+        RPsiInterpolationReference ref = ORUtil.findImmediateFirstChildOfClass(e, RPsiInterpolationReference.class);
+        assertEquals("a + fn(b)", ref.getText());
+    }
 }

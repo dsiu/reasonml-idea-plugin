@@ -297,5 +297,14 @@ public class ResTypes extends ORLangTypes {
         JS_STRING_OPEN = new ORTokenElementType("JS_STRING_OPEN", ResLanguage.INSTANCE);
         JS_STRING_CLOSE = new ORTokenElementType("JS_STRING_CLOSE", ResLanguage.INSTANCE);
         UNDERSCORE = new ORTokenElementType("UNDERSCORE", ResLanguage.INSTANCE);
+        REGEX_VALUE = new ORTokenElementType("REGEX_VALUE", ResLanguage.INSTANCE);
+        STAR_STAR = new ORTokenElementType("STAR_STAR", ResLanguage.INSTANCE);
+        BITWISE_NOT = new ORTokenElementType("BITWISE_NOT", ResLanguage.INSTANCE);
+        BITWISE_OR = new ORTokenElementType("BITWISE_OR", ResLanguage.INSTANCE);
+        BITWISE_AND = new ORTokenElementType("BITWISE_AND", ResLanguage.INSTANCE);
+        BITWISE_XOR = new ORTokenElementType("BITWISE_XOR", ResLanguage.INSTANCE);
+        BITWISE_LSL = new ORTokenElementType("BITWISE_LSL", ResLanguage.INSTANCE);
+        BITWISE_ASR = new ORTokenElementType("BITWISE_ASR", ResLanguage.INSTANCE);
+        BITWISE_LSR = new ORTokenElementType("BITWISE_LSR", ResLanguage.INSTANCE);
     }
 }

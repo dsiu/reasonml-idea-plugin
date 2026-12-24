@@ -4,6 +4,8 @@ import com.intellij.lexer.*;
 import com.intellij.psi.tree.*;
 import com.reason.lang.core.type.*;
 
+import java.util.*;
+
 import static com.intellij.psi.TokenType.*;
 
 @SuppressWarnings("ALL")
@@ -19,6 +21,10 @@ import static com.intellij.psi.TokenType.*;
     private CharSequence quotedStringId;
     private int commentDepth;
     private boolean inCommentString = false;
+    private int commentReturnState = INITIAL;
+    private boolean inRegexCharClass = false;
+    private int[] templateBraceStack = new int[8];
+    private int templateDepth = 0;
 
     //Store the start index of a token
     private void tokenStart() {
@@ -28,6 +34,13 @@ import static com.intellij.psi.TokenType.*;
     //Set the start index of the token to the stored index
     private void tokenEnd() {
         zzStartRead = tokenStartIndex;
+    }
+
+    private void pushTemplateInterpolation() {
+        if (templateDepth == templateBraceStack.length) {
+            templateBraceStack = Arrays.copyOf(templateBraceStack, templateBraceStack.length * 2);
+        }
+        templateBraceStack[templateDepth++] = 1;
     }
 %}
 
@@ -77,175 +90,182 @@ ESCAPE_OCTAL="\\o" [0-3] {OCTAL} {OCTAL}
 ESCAPE_CHAR= {ESCAPE_BACKSLASH} | {ESCAPE_SINGLE_QUOTE} | {ESCAPE_LF} | {ESCAPE_TAB} | {ESCAPE_BACKSPACE } | { ESCAPE_CR } | { ESCAPE_QUOTE } | {ESCAPE_DECIMAL} | {ESCAPE_HEXA} | {ESCAPE_OCTAL}
 
 %state INITIAL
+%state INITIAL_DIV
 %state IN_LOWER_DECLARATION
 %state IN_TEMPLATE
+%state IN_TEMPLATE_EXPR_START
 %state IN_STRING
+%state IN_REGEX
+%state IN_REGEX_FLAGS
 %state IN_ML_COMMENT
 %state IN_SL_COMMENT
 
 %%
 
 <YYINITIAL>  {
-      [^]   { yybegin(INITIAL); yypushback(1); }
+      [^]   { templateDepth = 0; inRegexCharClass = false; inCommentString = false; yybegin(INITIAL); yypushback(1); }
 }
 
-<INITIAL> {
+<INITIAL, INITIAL_DIV> {
     {WHITE_SPACE} { return WHITE_SPACE; }
     {EOL}         { return types.EOL; }
 
-    "async"       { return types.ASYNC; }
-    "await"       { return types.AWAIT; }
-    "and"         { return types.AND; }
-    "as"          { return types.AS; }
-    "assert"      { return types.ASSERT; }
-    "begin"       { return types.BEGIN; }
-    "catch"       { return types.CATCH; }
-    "class"       { return types.CLASS; }
-    "constraint"  { return types.CONSTRAINT; }
-    "do"          { return types.DO; }
-    "done"        { return types.DONE; }
-    "downto"      { return types.DOWNTO; }
-    "else"        { return types.ELSE; }
-    "end"         { return types.END; }
-    "exception"   { return types.EXCEPTION; }
+    "async"       { yybegin(INITIAL); return types.ASYNC; }
+    "await"       { yybegin(INITIAL); return types.AWAIT; }
+    "and"         { yybegin(INITIAL); return types.AND; }
+    "as"          { yybegin(INITIAL); return types.AS; }
+    "assert"      { yybegin(INITIAL); return types.ASSERT; }
+    "catch"       { yybegin(INITIAL); return types.CATCH; }
+    "constraint"  { yybegin(INITIAL); return types.CONSTRAINT; }
+    "downto"      { yybegin(INITIAL); return types.DOWNTO; }
+    "else"        { yybegin(INITIAL); return types.ELSE; }
+    "exception"   { yybegin(INITIAL); return types.EXCEPTION; }
     "external"    { yybegin(IN_LOWER_DECLARATION); return types.EXTERNAL; }
-    "for"         { return types.FOR; }
-    "functor"     { return types.FUNCTOR; }
-    "if"          { return types.IF; }
-    "in"          { return types.IN; }
-    "include"     { return types.INCLUDE; }
-    "inherit"     { return types.INHERIT; }
-    "initializer" { return types.INITIALIZER; }
-    "lazy"        { return types.LAZY; }
+    "for"         { yybegin(INITIAL); return types.FOR; }
+    "if"          { yybegin(INITIAL); return types.IF; }
+    "include"     { yybegin(INITIAL); return types.INCLUDE; }
+    "inherit"     { yybegin(INITIAL); return types.INHERIT; }
+    "initializer" { yybegin(INITIAL); return types.INITIALIZER; }
+    "lazy"        { yybegin(INITIAL); return types.LAZY; }
     "let"         { yybegin(IN_LOWER_DECLARATION); return types.LET; }
-    "list"        { return types.LIST; }
-    "module"      { return types.MODULE;}
-    "mutable"     { return types.MUTABLE; }
-    "new"         { return types.NEW; }
-    "nonrec"      { return types.NONREC; }
-    "object"      { return types.OBJECT; }
-    "of"          { return types.OF; }
-    "open"        { return types.OPEN; }
-    "or"          { return types.OR; }
-    "pub"         { return types.PUB; }
-    "pri"         { return types.PRI; }
-    "raw"         { return types.RAW; }
-    "rec"         { return types.REC; }
-    "sig"         { return types.SIG; }
-    "struct"      { return types.STRUCT; }
-    "switch"      { return types.SWITCH; }
-    "then"        { return types.THEN; }
-    "try"         { return types.TRY; }
-    "type"        { return types.TYPE; }
-    "unpack"      { return types.UNPACK; }
-    "val"         { return types.VAL; }
-    "virtual"     { return types.VIRTUAL; }
-    "when"        { return types.WHEN; }
-    "while"       { return types.WHILE; }
-    "with"        { return types.WITH; }
+    "list"        { yybegin(INITIAL_DIV); return types.LIST; }
+    "module"      { yybegin(INITIAL); return types.MODULE; }
+    "mutable"     { yybegin(INITIAL); return types.MUTABLE; }
+    "new"         { yybegin(INITIAL); return types.NEW; }
+    "nonrec"      { yybegin(INITIAL); return types.NONREC; }
+    "open"        { yybegin(INITIAL); return types.OPEN; }
+    "pub"         { yybegin(INITIAL); return types.PUB; }
+    "pri"         { yybegin(INITIAL); return types.PRI; }
+    "raw"         { yybegin(INITIAL_DIV); return types.RAW; }
+    "rec"         { yybegin(INITIAL); return types.REC; }
+    "switch"      { yybegin(INITIAL); return types.SWITCH; }
+    "try"         { yybegin(INITIAL); return types.TRY; }
+    "type"        { yybegin(INITIAL); return types.TYPE; }
+    "unpack"      { yybegin(INITIAL); return types.UNPACK; }
+    "virtual"     { yybegin(INITIAL); return types.VIRTUAL; }
+    "when"        { yybegin(INITIAL); return types.WHEN; }
+    "while"       { yybegin(INITIAL); return types.WHILE; }
+    "with"        { yybegin(INITIAL); return types.WITH; }
 
-    "mod"         { return types.MOD; }
-    "land"        { return types.LAND; }
-    "lor"         { return types.LOR; }
-    "lxor"        { return types.LXOR; }
-    "lsl"         { return types.LSL; }
-    "lsr"         { return types.LSR; }
-    "asr"         { return types.ASR; }
+    "unit"        { yybegin(INITIAL_DIV); return types.UNIT; }
+    "raise"       { yybegin(INITIAL); return types.RAISE; }
+    "private"     { yybegin(INITIAL); return types.PRIVATE; }
 
-    "unit"        { return types.UNIT; }
-    "ref"         { return types.REF; }
-    "raise"       { return types.RAISE; }
-    "method"      { return types.METHOD; }
-    "private"     { return types.PRIVATE; }
-    "match"       { return types.MATCH; }
+    "None"        { yybegin(INITIAL_DIV); return types.NONE; }
+    "Some"        { yybegin(INITIAL_DIV); return types.SOME; }
 
-    "option"    { return types.OPTION; }
-    "None"      { return types.NONE; }
-    "Some"      { return types.SOME; }
+    "false"       { yybegin(INITIAL_DIV); return types.BOOL_VALUE; }
+    "true"        { yybegin(INITIAL_DIV); return types.BOOL_VALUE; }
 
-    "false"     { return types.BOOL_VALUE; }
-    "true"      { return types.BOOL_VALUE; }
+    "_"           { yybegin(INITIAL_DIV); return types.UNDERSCORE; }
 
-    "_"         { return types.UNDERSCORE; }
-
-    "'" ( {ESCAPE_CHAR} | . ) "'"    { return types.CHAR_VALUE; }
-    {LIDENT}                         { return types.LIDENT; }
-    {UPPERCASE}{IDENTCHAR}*          { return types.UIDENT; }
-    {INT_LITERAL}{LITERAL_MODIFIER}? { return types.INT_VALUE; }
-    ({FLOAT_LITERAL} | {HEXA_FLOAT_LITERAL}){LITERAL_MODIFIER}? { return types.FLOAT_VALUE; }
-    "'"{LOWERCASE}{IDENTCHAR}*       { return types.TYPE_ARGUMENT; }
-    "#"{UPPERCASE}{IDENTCHAR}*       { return types.POLY_VARIANT; }
-    "#"{LOWERCASE}{IDENTCHAR}*       { return types.POLY_VARIANT; }
+    "'" ( {ESCAPE_CHAR} | . ) "'"    { yybegin(INITIAL_DIV); return types.CHAR_VALUE; }
+    {LIDENT}                         { yybegin(INITIAL_DIV); return types.LIDENT; }
+    {UPPERCASE}{IDENTCHAR}*          { yybegin(INITIAL_DIV); return types.UIDENT; }
+    {INT_LITERAL}{LITERAL_MODIFIER}? { yybegin(INITIAL_DIV); return types.INT_VALUE; }
+    ({FLOAT_LITERAL} | {HEXA_FLOAT_LITERAL}){LITERAL_MODIFIER}? { yybegin(INITIAL_DIV); return types.FLOAT_VALUE; }
+    "'"{LOWERCASE}{IDENTCHAR}*       { yybegin(INITIAL_DIV); return types.TYPE_ARGUMENT; }
+    "#"{UPPERCASE}{IDENTCHAR}*       { yybegin(INITIAL_DIV); return types.POLY_VARIANT; }
+    "#"{LOWERCASE}{IDENTCHAR}*       { yybegin(INITIAL_DIV); return types.POLY_VARIANT; }
+    "#"{INT_LITERAL}                 { yybegin(INITIAL_DIV); return types.POLY_VARIANT; }
+    "#\"" ( "\\" [^\r\n] | [^\"\\\r\n] )* "\"" { yybegin(INITIAL_DIV); return types.POLY_VARIANT; }
 
     "`"  { yybegin(IN_TEMPLATE); return types.JS_STRING_OPEN; }
     "\"" { yybegin(IN_STRING); tokenStart(); }
-    "/*" { yybegin(IN_ML_COMMENT); commentDepth = 1; tokenStart(); }
-    "//" { yybegin(IN_SL_COMMENT); tokenStart(); }
+    "/*" { commentReturnState = yystate(); yybegin(IN_ML_COMMENT); commentDepth = 1; inCommentString = false; tokenStart(); }
+    "//" { commentReturnState = yystate(); yybegin(IN_SL_COMMENT); tokenStart(); }
 
-    "++"  { return types.STRING_CONCAT; }
-    "##"  { return types.SHARPSHARP; }
-    "::"  { return types.SHORTCUT; }
-    "=>"  { return types.ARROW; }
-    "->"  { return types.RIGHT_ARROW; }
-    "<-"  { return types.LEFT_ARROW; }
-    "|>"  { return types.PIPE_FORWARD; }
-    "</"  { return types.TAG_LT_SLASH; }
-    "/>"  { return types.TAG_AUTO_CLOSE; }
+    "++"  { yybegin(INITIAL); return types.STRING_CONCAT; }
+    "##"  { yybegin(INITIAL); return types.SHARPSHARP; }
+    "::"  { yybegin(INITIAL); return types.SHORTCUT; }
+    "=>"  { yybegin(INITIAL); return types.ARROW; }
+    "->"  { yybegin(INITIAL); return types.RIGHT_ARROW; }
+    "<-"  { yybegin(INITIAL); return types.LEFT_ARROW; }
+    "|>"  { yybegin(INITIAL); return types.PIPE_FORWARD; }
+    "</"  { yybegin(INITIAL); return types.TAG_LT_SLASH; }
+    "/>"  { yybegin(INITIAL_DIV); return types.TAG_AUTO_CLOSE; }
 
-    "===" { return types.EQEQEQ; }
-    "=="  { return types.EQEQ; }
-    "="   { return types.EQ; }
-    "!==" { return types.NOT_EQEQ; }
-    "!="  { return types.NOT_EQ; }
-    ":="  { return types.COLON_EQ; }
-    ":>"  { return types.COLON_GT; }
-    "<="  { return types.LT_OR_EQUAL; }
+    "===" { yybegin(INITIAL); return types.EQEQEQ; }
+    "=="  { yybegin(INITIAL); return types.EQEQ; }
+    "="   { yybegin(INITIAL); return types.EQ; }
+    "!==" { yybegin(INITIAL); return types.NOT_EQEQ; }
+    "!="  { yybegin(INITIAL); return types.NOT_EQ; }
+    ":="  { yybegin(INITIAL); return types.COLON_EQ; }
+    ":>"  { yybegin(INITIAL); return types.COLON_GT; }
+    "<="  { yybegin(INITIAL); return types.LT_OR_EQUAL; }
     //">="  { return types.GT_OR_EQUAL; } // Incompatible with type argument -> external x : (~props: Js.t<{..}>=?)
-    "&&"  { return types.L_AND; }
-    "||"  { return types.L_OR; }
+    "~~~" { yybegin(INITIAL); return types.BITWISE_NOT; }
+    "|||" { yybegin(INITIAL); return types.BITWISE_OR; }
+    "&&&" { yybegin(INITIAL); return types.BITWISE_AND; }
+    "^^^" { yybegin(INITIAL); return types.BITWISE_XOR; }
+    "<<"  { yybegin(INITIAL); return types.BITWISE_LSL; }
+    ">>>" { yybegin(INITIAL); return types.BITWISE_LSR; }
+    ">>"  { yybegin(INITIAL); return types.BITWISE_ASR; }
+    "**"  { yybegin(INITIAL); return types.STAR_STAR; }
+    "&&"  { yybegin(INITIAL); return types.L_AND; }
+    "||"  { yybegin(INITIAL); return types.L_OR; }
 
-    ","   { return types.COMMA; }
-    ":"   { return types.COLON; }
-    ";"   { return types.SEMI; }
-    "'"   { return types.SINGLE_QUOTE; }
-    "..." { return types.DOTDOTDOT; }
-    ".."  { return types.DOTDOT; }
-    "."   { return types.DOT; }
-    "|"   { return types.PIPE; }
-    "("   { return types.LPAREN; }
-    ")"   { return types.RPAREN; }
-    "{"   { return types.LBRACE; }
-    "}"   { return types.RBRACE; }
-    "["   { return types.LBRACKET; }
-    "]"   { return types.RBRACKET; }
-    "@"   { return types.ARROBASE; }
-    "#"   { return types.SHARP; }
-    "?"   { return types.QUESTION_MARK; }
-    "!"   { return types.EXCLAMATION_MARK; }
-    "~"   { return types.TILDE; }
-    "&"   { return types.AMPERSAND; }
+    ","   { yybegin(INITIAL); return types.COMMA; }
+    ":"   { yybegin(INITIAL); return types.COLON; }
+    ";"   { yybegin(INITIAL); return types.SEMI; }
+    "'"   { yybegin(INITIAL); return types.SINGLE_QUOTE; }
+    "..." { yybegin(INITIAL); return types.DOTDOTDOT; }
+    ".."  { yybegin(INITIAL); return types.DOTDOT; }
+    "."   { yybegin(INITIAL); return types.DOT; }
+    "|"   { yybegin(INITIAL); return types.PIPE; }
+    "("   { yybegin(INITIAL); return types.LPAREN; }
+    ")"   { yybegin(INITIAL_DIV); return types.RPAREN; }
+    "{"   { if (templateDepth > 0) { templateBraceStack[templateDepth - 1]++; } yybegin(INITIAL); return types.LBRACE; }
+    "}"   {
+              if (templateDepth > 0) {
+                  templateBraceStack[templateDepth - 1]--;
+                  if (templateBraceStack[templateDepth - 1] == 0) {
+                      templateDepth--;
+                      yybegin(IN_TEMPLATE);
+                      return types.RBRACE;
+                  }
+              }
+              yybegin(INITIAL_DIV);
+              return types.RBRACE;
+          }
+    "["   { yybegin(INITIAL); return types.LBRACKET; }
+    "]"   { yybegin(INITIAL_DIV); return types.RBRACKET; }
+    "@"   { yybegin(INITIAL); return types.ARROBASE; }
+    "#"   { yybegin(INITIAL); return types.SHARP; }
+    "?"   { yybegin(INITIAL); return types.QUESTION_MARK; }
+    "!"   { yybegin(INITIAL); return types.EXCLAMATION_MARK; }
+    "~"   { yybegin(INITIAL); return types.TILDE; }
+    "&"   { yybegin(INITIAL); return types.AMPERSAND; }
+    "$"   { yybegin(INITIAL); return types.DOLLAR; }
 
-    "<"  { return types.LT; }
-    ">"  { return types.GT; }
+    "<"   { yybegin(INITIAL); return types.LT; }
+    ">"   { yybegin(INITIAL); return types.GT; }
 
-    "\^"  { return types.CARRET; }
-    "+."  { return types.PLUSDOT; }
-    "-."  { return types.MINUSDOT; }
-    "/."  { return types.SLASHDOT; }
-    "*."  { return types.STARDOT; }
-    "+"   { return types.PLUS; }
-    "-"   { return types.MINUS; }
-    "/"   { return types.SLASH; }
-    "*"   { return types.STAR; }
-    "%"   { return types.PERCENT; }
-    "\\"  { return types.BACKSLASH; }
+    "\^"  { yybegin(INITIAL); return types.CARRET; }
+    "+."  { yybegin(INITIAL); return types.PLUSDOT; }
+    "-."  { yybegin(INITIAL); return types.MINUSDOT; }
+    "/."  { yybegin(INITIAL); return types.SLASHDOT; }
+    "*."  { yybegin(INITIAL); return types.STARDOT; }
+    "+"   { yybegin(INITIAL); return types.PLUS; }
+    "-"   { yybegin(INITIAL); return types.MINUS; }
+    "*"   { yybegin(INITIAL); return types.STAR; }
+    "%"   { yybegin(INITIAL); return types.PERCENT; }
+    "\\"  { yybegin(INITIAL); return types.BACKSLASH; }
+}
+
+<INITIAL> {
+    "/"   { yybegin(IN_REGEX); inRegexCharClass = false; tokenStart(); }
+}
+
+<INITIAL_DIV> {
+    "/"   { yybegin(INITIAL); return types.SLASH; }
 }
 
 <IN_LOWER_DECLARATION> {
   "rec"         { return types.REC; }
   "\\"          { return types.BACKSLASH; }
   "_"           { return types.UNDERSCORE; }
-  {LIDENT}      { yybegin(INITIAL); return types.LIDENT; }
+  {LIDENT}      { yybegin(INITIAL_DIV); return types.LIDENT; }
   {WHITE_SPACE} { return WHITE_SPACE; }
   {EOL}         { return types.EOL; }
   <<EOF>>       { yybegin(INITIAL); }
@@ -253,18 +273,20 @@ ESCAPE_CHAR= {ESCAPE_BACKSLASH} | {ESCAPE_SINGLE_QUOTE} | {ESCAPE_LF} | {ESCAPE_
 }
 
 <IN_TEMPLATE> {
-    {WHITE_SPACE} { return WHITE_SPACE; }
-    "$"           { return types.DOLLAR; }
-    "{"           { return types.LBRACE; }
-    "}"           { return types.RBRACE; }
-    "`"           { yybegin(INITIAL); return types.JS_STRING_CLOSE; }
-    {EOL}         { }
-    <<EOF>>       { yybegin(INITIAL); }
-    ([^`{}$])+    { return types.STRING_VALUE; }
+    "${"                                     { yypushback(1); yybegin(IN_TEMPLATE_EXPR_START); return types.DOLLAR; }
+    "`"                                      { yybegin(INITIAL_DIV); return types.JS_STRING_CLOSE; }
+    ( [^`\\$] | "\\" [^] | "$" [^{`\\$] )+   { return types.STRING_VALUE; }
+    "$"                                      { return types.STRING_VALUE; }
+    "\\"                                     { return types.STRING_VALUE; }
+    <<EOF>>                                  { yybegin(INITIAL); }
+}
+
+<IN_TEMPLATE_EXPR_START> {
+    "{"                                      { pushTemplateInterpolation(); yybegin(INITIAL); return types.LBRACE; }
 }
 
 <IN_STRING> {
-    "\"" { yybegin(INITIAL); tokenEnd(); return types.STRING_VALUE; }
+    "\"" { yybegin(INITIAL_DIV); tokenEnd(); return types.STRING_VALUE; }
     "\\" {EOL} ([ \t] *) { }
     "\\" [\\\'\"ntbr ] { }
     "\\" [0-9] [0-9] [0-9] { }
@@ -273,21 +295,37 @@ ESCAPE_CHAR= {ESCAPE_BACKSLASH} | {ESCAPE_SINGLE_QUOTE} | {ESCAPE_LF} | {ESCAPE_
     "\\" . { }
     {EOL}  { }
     . { }
-    <<EOF>> { yybegin(INITIAL); tokenEnd(); return types.STRING_VALUE; }
+    <<EOF>> { yybegin(INITIAL_DIV); tokenEnd(); return types.STRING_VALUE; }
+}
+
+<IN_REGEX> {
+    "\\" [^\r\n] { }
+    "["          { inRegexCharClass = true; }
+    "]"          { inRegexCharClass = false; }
+    "/"          { if (!inRegexCharClass) { yybegin(IN_REGEX_FLAGS); } }
+    {EOL}        { yybegin(INITIAL); yypushback(yylength()); tokenEnd(); return types.REGEX_VALUE; }
+    .            { }
+    <<EOF>>      { yybegin(INITIAL_DIV); tokenEnd(); return types.REGEX_VALUE; }
+}
+
+<IN_REGEX_FLAGS> {
+    [a-zA-Z]+    { yybegin(INITIAL_DIV); tokenEnd(); return types.REGEX_VALUE; }
+    [^]          { yybegin(INITIAL_DIV); yypushback(1); tokenEnd(); return types.REGEX_VALUE; }
+    <<EOF>>      { yybegin(INITIAL_DIV); tokenEnd(); return types.REGEX_VALUE; }
 }
 
 <IN_ML_COMMENT> {
     "/*" { if (!inCommentString) { commentDepth += 1; } }
-    "*/" { if (!inCommentString) { commentDepth -= 1; if(commentDepth == 0) { yybegin(INITIAL); tokenEnd(); return types.MULTI_COMMENT; } } }
+    "*/" { if (!inCommentString) { commentDepth -= 1; if(commentDepth == 0) { yybegin(commentReturnState); tokenEnd(); return types.MULTI_COMMENT; } } }
     "\"" { inCommentString = !inCommentString; }
     . | {EOL} { }
-    <<EOF>> { yybegin(INITIAL); tokenEnd(); return types.MULTI_COMMENT; }
+    <<EOF>> { yybegin(commentReturnState); tokenEnd(); return types.MULTI_COMMENT; }
 }
 
 <IN_SL_COMMENT> {
     .         { }
-    {EOL}     { yybegin(INITIAL); tokenEnd(); return types.SINGLE_COMMENT; }
-    <<EOF>>   { yybegin(INITIAL); tokenEnd(); return types.SINGLE_COMMENT; }
+    {EOL}     { yybegin(commentReturnState); tokenEnd(); return types.SINGLE_COMMENT; }
+    <<EOF>>   { yybegin(commentReturnState); tokenEnd(); return types.SINGLE_COMMENT; }
 }
 
 [^] { return BAD_CHARACTER; }

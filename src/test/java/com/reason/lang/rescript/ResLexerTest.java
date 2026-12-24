@@ -98,9 +98,126 @@ public class ResLexerTest {
                         T.RBRACKET, T.ARROBASE, T.SHARP, T.QUESTION_MARK, T.EXCLAMATION_MARK,
                         T.TILDE, T.AMPERSAND, T.LT, T.GT, T.CARRET,
                         T.PLUSDOT, T.MINUSDOT, T.SLASHDOT, T.STARDOT,
-                        T.PLUS, T.MINUS, T.SLASH, T.STAR, T.PERCENT, T.BACKSLASH
+                        T.PLUS, T.MINUS, T.STAR, T.PERCENT, T.BACKSLASH
                 ),
-                lexNonWhitespaceTypes(", : ; ... .. . | ( ) { } [ ] @ # ? ! ~ & < > ^ +. -. /. *. + - / * % \\")
+                lexNonWhitespaceTypes(", : ; ... .. . | ( ) { } [ ] @ # ? ! ~ & < > ^ +. -. /. *. + - * % \\")
+        );
+
+        assertEquals(
+                List.of(
+                        T.STAR_STAR, T.BITWISE_NOT, T.BITWISE_OR, T.BITWISE_AND,
+                        T.BITWISE_XOR, T.BITWISE_LSL, T.BITWISE_ASR, T.BITWISE_LSR
+                ),
+                lexNonWhitespaceTypes("** ~~~ ||| &&& ^^^ << >> >>>")
+        );
+    }
+
+    @Test
+    public void test_ocaml_keywords_are_identifiers() {
+        List<String> ocamlOnly = List.of(
+                "begin", "class", "do", "done", "end", "functor", "in", "match",
+                "method", "object", "of", "or", "sig", "struct", "then", "val",
+                "mod", "land", "lor", "lxor", "lsl", "lsr", "asr", "ref", "option"
+        );
+        List<IElementType> expected = new ArrayList<>();
+        for (int i = 0; i < ocamlOnly.size(); i++) {
+            expected.add(T.LIDENT);
+        }
+        assertEquals(expected, lexNonWhitespaceTypes(String.join(" ", ocamlOnly)));
+    }
+
+    @Test
+    public void test_v12_operators_in_expressions() {
+        assertEquals(
+                List.of(T.INT_VALUE, T.STAR_STAR, T.INT_VALUE),
+                lexNonWhitespaceTypes("2 ** 8")
+        );
+        assertEquals(
+                List.of(T.BITWISE_NOT, T.LIDENT),
+                lexNonWhitespaceTypes("~~~mask")
+        );
+        assertEquals(
+                List.of(T.LIDENT, T.BITWISE_AND, T.LIDENT, T.BITWISE_OR, T.LIDENT, T.BITWISE_XOR, T.LIDENT),
+                lexNonWhitespaceTypes("a &&& b ||| c ^^^ d")
+        );
+        assertEquals(
+                List.of(T.LIDENT, T.BITWISE_LSL, T.INT_VALUE, T.LIDENT, T.BITWISE_ASR, T.INT_VALUE, T.LIDENT, T.BITWISE_LSR, T.INT_VALUE),
+                lexNonWhitespaceTypes("x << 2 y >> 1 z >>> 1")
+        );
+    }
+
+    @Test
+    public void test_regex_vs_division_and_comments() {
+        List<Token> simpleRegex = lex("let r = /a\\/b/gi");
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.REGEX_VALUE),
+                lexNonWhitespaceTypes("let r = /a\\/b/gi")
+        );
+        assertEquals("/a\\/b/gi", simpleRegex.get(simpleRegex.size() - 1).text);
+
+        List<Token> charClassRegex = lex("let r = /[a-z/]+/u");
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.REGEX_VALUE),
+                lexNonWhitespaceTypes("let r = /[a-z/]+/u")
+        );
+        assertEquals("/[a-z/]+/u", charClassRegex.get(charClassRegex.size() - 1).text);
+
+        List<Token> noFlags = lex("/foo/");
+        assertEquals(List.of(new Token(T.REGEX_VALUE, "/foo/")), noFlags);
+
+        assertEquals(
+                List.of(T.LIDENT, T.LPAREN, T.REGEX_VALUE, T.COMMA, T.REGEX_VALUE, T.RPAREN),
+                lexNonWhitespaceTypes("fn(/abc/g, /def/i)")
+        );
+        assertEquals(
+                List.of(T.LBRACKET, T.REGEX_VALUE, T.COMMA, T.REGEX_VALUE, T.RBRACKET),
+                lexNonWhitespaceTypes("[/a/, /b/]")
+        );
+        assertEquals(
+                List.of(T.LBRACE, T.LIDENT, T.COLON, T.REGEX_VALUE, T.RBRACE),
+                lexNonWhitespaceTypes("{re: /a/}")
+        );
+
+        // Division contexts
+        assertEquals(
+                List.of(T.LIDENT, T.SLASH, T.LIDENT, T.SLASH, T.LIDENT),
+                lexNonWhitespaceTypes("a / b / c")
+        );
+        assertEquals(
+                List.of(T.LPAREN, T.LIDENT, T.PLUS, T.LIDENT, T.RPAREN, T.SLASH, T.LIDENT),
+                lexNonWhitespaceTypes("(a + b) / c")
+        );
+        assertEquals(
+                List.of(T.LIDENT, T.LBRACKET, T.INT_VALUE, T.RBRACKET, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("arr[0] / 2")
+        );
+        assertEquals(
+                List.of(T.LIDENT, T.LPAREN, T.INT_VALUE, T.RPAREN, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("fn(1) / 2")
+        );
+        assertEquals(
+                List.of(T.FLOAT_VALUE, T.SLASHDOT, T.FLOAT_VALUE),
+                lexNonWhitespaceTypes("1.0 /. 2.0")
+        );
+
+        // Comments disambiguation
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.INT_VALUE, T.SLASH, T.INT_VALUE, T.SINGLE_COMMENT),
+                lexNonWhitespaceTypes("let x = 10 / 2 // comment")
+        );
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.INT_VALUE, T.MULTI_COMMENT, T.SLASH, T.INT_VALUE),
+                lexNonWhitespaceTypes("let x = 10 /* comment */ / 2")
+        );
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.MULTI_COMMENT, T.REGEX_VALUE),
+                lexNonWhitespaceTypes("let r = /* comment */ /abc/g")
+        );
+
+        // Unterminated regex stops at EOL
+        assertEquals(
+                List.of(T.LET, T.LIDENT, T.EQ, T.REGEX_VALUE, T.LET, T.LIDENT, T.EQ, T.INT_VALUE),
+                lexNonWhitespaceTypes("let r = /unterminated\nlet x = 1")
         );
     }
 
@@ -138,7 +255,7 @@ public class ResLexerTest {
                         new Token(T.STRING_VALUE, "hello "),
                         new Token(T.DOLLAR, "$"),
                         new Token(T.LBRACE, "{"),
-                        new Token(T.STRING_VALUE, "name"),
+                        new Token(T.LIDENT, "name"),
                         new Token(T.RBRACE, "}"),
                         new Token(T.STRING_VALUE, "!"),
                         new Token(T.JS_STRING_CLOSE, "`")
@@ -149,6 +266,57 @@ public class ResLexerTest {
         assertEquals(
                 List.of(T.JS_STRING_OPEN, T.JS_STRING_CLOSE),
                 lexNonWhitespaceTypes("``")
+        );
+
+        // Expression tokens inside ${...}
+        assertEquals(
+                List.of(
+                        T.JS_STRING_OPEN, T.STRING_VALUE, T.DOLLAR, T.LBRACE,
+                        T.LIDENT, T.PLUS, T.LIDENT, T.LPAREN, T.LIDENT, T.RPAREN,
+                        T.RBRACE, T.JS_STRING_CLOSE
+                ),
+                lexNonWhitespaceTypes("`sum=${a + fn(b)}`")
+        );
+
+        // Nested braces inside ${...}
+        assertEquals(
+                List.of(
+                        T.JS_STRING_OPEN, T.STRING_VALUE, T.DOLLAR, T.LBRACE,
+                        T.LBRACE, T.LIDENT, T.COLON, T.INT_VALUE, T.RBRACE, T.DOT, T.LIDENT,
+                        T.RBRACE, T.JS_STRING_CLOSE
+                ),
+                lexNonWhitespaceTypes("`val=${{a: 1}.a}`")
+        );
+
+        // Nested template inside ${...}
+        assertEquals(
+                List.of(
+                        T.JS_STRING_OPEN, T.STRING_VALUE, T.DOLLAR, T.LBRACE,
+                        T.JS_STRING_OPEN, T.STRING_VALUE, T.DOLLAR, T.LBRACE, T.LIDENT, T.RBRACE, T.JS_STRING_CLOSE,
+                        T.RBRACE, T.JS_STRING_CLOSE
+                ),
+                lexNonWhitespaceTypes("`outer ${`inner ${x}`}`")
+        );
+
+        // Escaped backticks and dollars
+        List<Token> escaped = lex("`escaped \\`backtick\\` and \\${notInterp} and \\$foo and \\\\`");
+        assertEquals(
+                List.of(
+                        new Token(T.JS_STRING_OPEN, "`"),
+                        new Token(T.STRING_VALUE, "escaped \\`backtick\\` and \\${notInterp} and \\$foo and \\\\"),
+                        new Token(T.JS_STRING_CLOSE, "`")
+                ),
+                escaped
+        );
+
+        // Regex and division inside ${...}
+        assertEquals(
+                List.of(T.JS_STRING_OPEN, T.DOLLAR, T.LBRACE, T.REGEX_VALUE, T.RBRACE, T.JS_STRING_CLOSE),
+                lexNonWhitespaceTypes("`${/foo/g}`")
+        );
+        assertEquals(
+                List.of(T.JS_STRING_OPEN, T.DOLLAR, T.LBRACE, T.LIDENT, T.SLASH, T.LIDENT, T.RBRACE, T.JS_STRING_CLOSE),
+                lexNonWhitespaceTypes("`${x / y}`")
         );
     }
 
@@ -177,6 +345,12 @@ public class ResLexerTest {
         assertEquals(
                 List.of(T.INT_VALUE, T.INT_VALUE, T.INT_VALUE, T.INT_VALUE, T.INT_VALUE, T.INT_VALUE),
                 lexNonWhitespaceTypes("0 1_000_000 0xFF_00 0o755 0b1010_0101 42n")
+        );
+
+        // BigInt literals
+        assertEquals(
+                List.of(T.INT_VALUE, T.INT_VALUE, T.INT_VALUE, T.INT_VALUE, T.INT_VALUE, T.INT_VALUE),
+                lexNonWhitespaceTypes("0n 123n 1_000_000n 0xFFn 0o755n 0b1010n")
         );
 
         assertEquals(
@@ -212,8 +386,11 @@ public class ResLexerTest {
     @Test
     public void test_identifiers_type_args_and_polyvariants() {
         assertEquals(
-                List.of(T.LIDENT, T.LIDENT, T.UIDENT, T.UIDENT, T.TYPE_ARGUMENT, T.POLY_VARIANT, T.POLY_VARIANT),
-                lexNonWhitespaceTypes("foo _bar' Foo Bar_1 'alpha #ok #NotFound")
+                List.of(
+                        T.LIDENT, T.LIDENT, T.UIDENT, T.UIDENT, T.TYPE_ARGUMENT,
+                        T.POLY_VARIANT, T.POLY_VARIANT, T.POLY_VARIANT, T.POLY_VARIANT, T.POLY_VARIANT, T.POLY_VARIANT
+                ),
+                lexNonWhitespaceTypes("foo _bar' Foo Bar_1 'alpha #ok #NotFound #\"foo-bar\" #\"a\\\"b\" #123 #0")
         );
     }
 

@@ -69,4 +69,23 @@ public class PolyVariantParsingTest extends ResParsingTestCase {
         assertEquals("Css.Types.Length.t", v.get(0).getText());
         assertEquals("Css.Types.Visibility.t", v.get(1).getText());
     }
+
+    @Test
+    public void test_string_and_int_polyvariants() {
+        RPsiLet e1 = firstOfType(parseCode("let x = #\"foo-bar\""), RPsiLet.class);
+        assertNoParserError(e1);
+        RPsiLowerSymbol pv1 = firstOfType(e1.getBinding(), RPsiLowerSymbol.class);
+        assertEquals("#\"foo-bar\"", pv1.getText());
+        assertEquals(myTypes.POLY_VARIANT, pv1.getNode().getElementType());
+
+        RPsiLet e2 = firstOfType(parseCode("let y = #123"), RPsiLet.class);
+        assertNoParserError(e2);
+        RPsiLowerSymbol pv2 = firstOfType(e2.getBinding(), RPsiLowerSymbol.class);
+        assertEquals("#123", pv2.getText());
+        assertEquals(myTypes.POLY_VARIANT, pv2.getNode().getElementType());
+
+        RPsiType t = firstOfType(parseCode("type status = [ #\"not-found\" | #200 | #ok ]"), RPsiType.class);
+        assertNoParserError(t);
+        assertSize(3, PsiTreeUtil.findChildrenOfType(t, RPsiVariantDeclaration.class));
+    }
 }
