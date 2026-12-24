@@ -119,4 +119,80 @@ public class BsConfigReaderTest extends ORBasePlatformTestCase {
         assertSize(1, bsConfig.getOpenedDeps());
         assertContainsElements(bsConfig.getOpenedDeps(), "RescriptCore");
     }
+
+    @Test
+    public void testBsDevDependencies() {
+        BsConfig bsConfig = BsConfigReader.parse(toJson("{'name': 'x', 'bs-dependencies': ['a'], 'bs-dev-dependencies': ['b', 'c']}"));
+        assertContainsElements(bsConfig.getDependencies(), "a");
+        assertSize(1, bsConfig.getDependencies());
+        assertContainsElements(bsConfig.getDevDependencies(), "b", "c");
+        assertSize(2, bsConfig.getDevDependencies());
+    }
+
+    @Test
+    public void testV12DependenciesAndCompilerFlags() {
+        BsConfig bsConfig = BsConfigReader.parse(
+                "{\"name\": \"v12\", \"dependencies\": [\"@rescript/react\", \"rescript-schema\"], " +
+                "\"dev-dependencies\": [\"@rescript/test\"], " +
+                "\"compiler-flags\": [\"-open RescriptCore\", \"-open\", \"MyPrelude\", \"-w +A\"]}");
+        assertContainsElements(bsConfig.getDependencies(), "@rescript/react", "rescript-schema");
+        assertSize(2, bsConfig.getDependencies());
+        assertContainsElements(bsConfig.getDevDependencies(), "@rescript/test");
+        assertSize(1, bsConfig.getDevDependencies());
+        assertContainsElements(bsConfig.getBscFlags(), "-open RescriptCore", "-open", "MyPrelude", "-w +A");
+        assertContainsElements(bsConfig.getOpenedDeps(), "RescriptCore", "MyPrelude");
+        assertSize(2, bsConfig.getOpenedDeps());
+    }
+
+    @Test
+    public void testV12JsxModuleAndPreserve() {
+        BsConfig v12Config = BsConfigReader.parse(
+                "{\"name\": \"x\", \"jsx\": {\"version\": 4, \"module\": \"react\", \"preserve\": true}}");
+        assertEquals("4", v12Config.getJsxVersion());
+        assertNull(v12Config.getJsxMode());
+        assertEquals("react", v12Config.getJsxModule());
+        assertTrue(v12Config.isJsxPreserve());
+
+        BsConfig v11Config = BsConfigReader.parse(
+                "{\"name\": \"x\", \"jsx\": {\"version\": 4, \"mode\": \"automatic\"}}");
+        assertEquals("4", v11Config.getJsxVersion());
+        assertEquals("automatic", v11Config.getJsxMode());
+        assertNull(v11Config.getJsxModule());
+        assertFalse(v11Config.isJsxPreserve());
+    }
+
+    @Test
+    public void testWarningsExperimentalSuffixAndExternalStdlib() {
+        BsConfig bsConfig = BsConfigReader.parse(
+                "{\"name\": \"v12\", \"suffix\": \".res.mjs\", \"external-stdlib\": \"@rescript/std\", " +
+                "\"warnings\": {\"number\": \"+A-42-48\", \"error\": \"+101\"}, " +
+                "\"experimental-features\": {\"LetUnwrap\": true}}");
+        assertEquals(".res.mjs", bsConfig.getSuffix());
+        assertEquals("@rescript/std", bsConfig.getExternalStdlib());
+        assertEquals("+A-42-48", bsConfig.getWarningsNumber());
+        assertEquals("+101", bsConfig.getWarningsError());
+        assertTrue(bsConfig.isLetUnwrapEnabled());
+        assertTrue(bsConfig.isExperimentalFeatureEnabled("LetUnwrap"));
+        assertFalse(bsConfig.isExperimentalFeatureEnabled("Unknown"));
+
+        BsConfig boolErrorConfig = BsConfigReader.parse(
+                "{\"name\": \"v12\", \"warnings\": {\"number\": \"+A\", \"error\": true}, " +
+                "\"experimental-features\": {\"LetUnwrap\": false}}");
+        assertEquals("+A", boolErrorConfig.getWarningsNumber());
+        assertEquals("true", boolErrorConfig.getWarningsError());
+        assertFalse(boolErrorConfig.isLetUnwrapEnabled());
+    }
+
+    @Test
+    public void testMalformedV12FieldsDoNotThrow() {
+        BsConfig bsConfig = BsConfigReader.parse(toJson(
+                "{'name': 'x', 'jsx': true, 'dependencies': {}, 'warnings': 'invalid', 'experimental-features': []}"));
+        assertEquals("x", bsConfig.getName());
+        assertNull(bsConfig.getJsxVersion());
+        assertFalse(bsConfig.isJsxPreserve());
+        assertEmpty(bsConfig.getDependencies());
+        assertNull(bsConfig.getWarningsNumber());
+        assertNull(bsConfig.getWarningsError());
+        assertFalse(bsConfig.isLetUnwrapEnabled());
+    }
 }

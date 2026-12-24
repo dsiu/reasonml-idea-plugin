@@ -4,6 +4,7 @@ public class ORConstants {
     public static final String RESCRIPT_EXE_NAME = "rescript";
     public static final String RESCRIPT_CONFIG_FILENAME = "rescript.json";
     public static final String RESCRIPT_DIR = "rescript";
+    public static final String RESCRIPT_RUNTIME_DEPENDENCY = "@rescript/runtime";
 
     public static final String BSB_EXE_NAME = "bsb";
     public static final String BSC_EXE_NAME = "bsc";
@@ -13,6 +14,9 @@ public class ORConstants {
     public static final String BS_DIR = "bs-platform";
 
     public static final String BS_JS_FILE_EXTENSION = "bs.js";
+    public static final String RES_MJS_FILE_EXTENSION = "res.mjs";
+    public static final String RES_JS_FILE_EXTENSION = "res.js";
+    public static final String RES_CJS_FILE_EXTENSION = "res.cjs";
 
     public static final String NODE_MODULES = "node_modules";
 
