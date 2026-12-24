@@ -209,4 +209,69 @@ public class ExternalParsingTest extends ResParsingTestCase {
         assertNotNull(record);
         assertSize(2, record.getFields());
     }
+
+    @Test
+    public void test_import_attributes_with_type() {
+        var file = parseCode("""
+                @module("./data.json", {with: {type: "json"}})
+                external data: JSON.t = "default"
+                """);
+        assertNoParserError(file);
+
+        RPsiAnnotation ann = firstOfType(file, RPsiAnnotation.class);
+        assertNotNull(ann);
+        assertEquals("@module", ann.getName());
+
+        assertEmpty(PsiTreeUtil.findChildrenOfType(file, RPsiType.class));
+
+        RPsiExternal e = firstOfType(file, RPsiExternal.class);
+        assertNotNull(e);
+        assertEquals("data", e.getName());
+        assertEquals("JSON.t", e.getSignature().getText());
+        assertEquals("default", e.getExternalName());
+    }
+
+    @Test
+    public void test_import_attributes_with_type_underscore() {
+        var file = parseCode("""
+                @module("./data.json", {with: {type_: "json"}})
+                external data: JSON.t = "default"
+                """);
+        assertNoParserError(file);
+
+        RPsiAnnotation ann = firstOfType(file, RPsiAnnotation.class);
+        assertNotNull(ann);
+        assertEquals("@module", ann.getName());
+
+        RPsiExternal e = firstOfType(file, RPsiExternal.class);
+        assertNotNull(e);
+        assertEquals("data", e.getName());
+        assertEquals("JSON.t", e.getSignature().getText());
+        assertEquals("default", e.getExternalName());
+    }
+
+    @Test
+    public void test_import_attributes_multiple() {
+        var file = parseCode("""
+                @module("./styles.css", {with: {type: "css"}})
+                external styles: {..} = "default"
+                @module("./config.json", {with: {type: "json"}})
+                external config: { port: int } = "default"
+                """);
+        assertNoParserError(file);
+
+        assertEmpty(PsiTreeUtil.findChildrenOfType(file, RPsiType.class));
+
+        List<RPsiAnnotation> annotations = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, RPsiAnnotation.class));
+        assertSize(2, annotations);
+        assertEquals("@module", annotations.get(0).getName());
+        assertEquals("@module", annotations.get(1).getName());
+
+        List<RPsiExternal> externals = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, RPsiExternal.class));
+        assertSize(2, externals);
+        assertEquals("styles", externals.get(0).getName());
+        assertEquals("default", externals.get(0).getExternalName());
+        assertEquals("config", externals.get(1).getName());
+        assertEquals("default", externals.get(1).getExternalName());
+    }
 }

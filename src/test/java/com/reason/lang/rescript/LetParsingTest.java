@@ -326,4 +326,140 @@ public class LetParsingTest extends ResParsingTestCase {
         assertEquals("\"let\"", lets.get(1).getName());
         assertEquals("42", lets.get(1).getBinding().getText());
     }
+
+    @Test
+    public void test_let_unwrap_simple() {
+        RPsiLet e = firstOfType(parseCode("let? x = getOption()"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("x", e.getName());
+        assertFalse(e.isFunction());
+        assertEquals("getOption()", e.getBinding().getText());
+        assertEmpty(PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
+    }
+
+    @Test
+    public void test_let_unwrap_tuple_deconstruction() {
+        RPsiLet e = firstOfType(parseCode("let? (a, b) = pairResult()"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertTrue(e.isDeconstruction());
+        List<PsiElement> names = e.getDeconstructedElements();
+        assertSize(2, names);
+        assertEquals("a", names.get(0).getText());
+        assertInstanceOf(names.get(0), RPsiLowerName.class);
+        assertEquals("b", names.get(1).getText());
+        assertInstanceOf(names.get(1), RPsiLowerName.class);
+        assertEquals("pairResult()", e.getBinding().getText());
+        assertEmpty(PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
+    }
+
+    @Test
+    public void test_let_unwrap_record_deconstruction() {
+        RPsiLet e = firstOfType(parseCode("let? {name, age} = findUser()"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertTrue(e.isDeconstruction());
+        List<PsiElement> names = e.getDeconstructedElements();
+        assertSize(2, names);
+        assertEquals("name", names.get(0).getText());
+        assertInstanceOf(names.get(0), RPsiLowerName.class);
+        assertEquals("age", names.get(1).getText());
+        assertInstanceOf(names.get(1), RPsiLowerName.class);
+        assertEquals("findUser()", e.getBinding().getText());
+        assertEmpty(PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
+    }
+
+    @Test
+    public void test_let_unwrap_with_signature_and_ternary_rhs() {
+        RPsiLet e = firstOfType(parseCode("let? x: int = cond ? Some(1) : None"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("x", e.getName());
+        assertEquals("int", e.getSignature().getText());
+        assertEquals("cond ? Some(1) : None", e.getBinding().getText());
+        RPsiTernary ternary = PsiTreeUtil.findChildOfType(e.getBinding(), RPsiTernary.class);
+        assertNotNull(ternary);
+        assertEquals("cond", ternary.getCondition().getText());
+    }
+
+    @Test
+    public void test_let_unwrap_in_function_body() {
+        RPsiLet outer = firstOfType(parseCode("""
+                let f = () => {
+                  let? x = getOption()
+                  let? (a, b) = pairResult(x)
+                  let? {name} = findUser(a, b)
+                  Some(name)
+                }
+                """), RPsiLet.class);
+        assertNoParserError(outer);
+
+        assertEquals("f", outer.getName());
+        assertTrue(outer.isFunction());
+        assertEmpty(PsiTreeUtil.findChildrenOfType(outer, RPsiTernary.class));
+
+        List<RPsiLet> innerLets = new ArrayList<>(PsiTreeUtil.findChildrenOfType(outer.getFunction().getBody(), RPsiLet.class));
+        assertSize(3, innerLets);
+        assertEquals("x", innerLets.get(0).getName());
+        assertEquals("getOption()", innerLets.get(0).getBinding().getText());
+        assertTrue(innerLets.get(1).isDeconstruction());
+        assertSize(2, innerLets.get(1).getDeconstructedElements());
+        assertTrue(innerLets.get(2).isDeconstruction());
+        assertSize(1, innerLets.get(2).getDeconstructedElements());
+        assertEquals("name", innerLets.get(2).getDeconstructedElements().get(0).getText());
+    }
+
+    @Test
+    public void test_todo_macro() {
+        FileBase file = parseCode("""
+                let x = %todo
+                let f = opt => switch opt {
+                | Some(v) => v
+                | None => %todo
+                }
+                let y = 1
+                """);
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(3, lets);
+        assertEquals("x", lets.get(0).getName());
+        assertEquals("f", lets.get(1).getName());
+        assertEquals("y", lets.get(2).getName());
+
+        List<RPsiMacro> macros = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, RPsiMacro.class));
+        assertSize(2, macros);
+        assertEquals("%todo", macros.get(0).getName());
+        assertEquals("%todo", macros.get(1).getName());
+
+        RPsiSwitch sw = PsiTreeUtil.findChildOfType(lets.get(1), RPsiSwitch.class);
+        assertNotNull(sw);
+        assertSize(2, sw.getPatterns());
+    }
+
+    @Test
+    public void test_dynamic_import() {
+        FileBase file = parseCode("""
+                let load = async () => {
+                  let fn = await import(MyModule.fn)
+                  let p = import(A.B.make)
+                  (fn, p)
+                }
+                """);
+        assertNoParserError(file);
+
+        RPsiLet load = firstOfType(file, RPsiLet.class);
+        assertEquals("load", load.getName());
+        assertTrue(load.isFunction());
+
+        List<RPsiFunctionCall> calls = new ArrayList<>(PsiTreeUtil.findChildrenOfType(load, RPsiFunctionCall.class));
+        assertSize(2, calls);
+        assertEquals("import", calls.get(0).getName());
+        assertSize(1, calls.get(0).getParameters());
+        assertEquals("MyModule.fn", calls.get(0).getParameters().get(0).getText());
+        assertEquals("import", calls.get(1).getName());
+        assertSize(1, calls.get(1).getParameters());
+        assertEquals("A.B.make", calls.get(1).getParameters().get(0).getText());
+    }
 }

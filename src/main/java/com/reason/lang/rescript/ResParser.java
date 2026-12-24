@@ -542,6 +542,10 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void parseQuestionMark() {
+            if (is(myTypes.C_LET_DECLARATION) && previousElementType(1) == myTypes.LET) {
+                // experimental let? pattern = expr
+                return;
+            }
             if (strictlyInAny(myTypes.C_TAG_START, myTypes.C_TAG_PROP_VALUE, myTypes.C_RECORD_FIELD, myTypes.C_FIELD_VALUE)) {
                 // <jsx |>?<|prop ...
                 if (isFound(myTypes.C_TAG_START)) {
@@ -761,7 +765,7 @@ public class ResParser extends CommonPsiParser {
             if (is(myTypes.C_CONSTRAINTS)) {
                 // module M = (X) : ( S with |>type<| ... ) = ...
                 mark(myTypes.C_TYPE_CONSTRAINT);
-            } else if (!is(myTypes.C_MODULE_DECLARATION)) {
+            } else if (!is(myTypes.C_MODULE_DECLARATION) && lookAhead(1) != myTypes.COLON) {
                 popEndUntilScope();
                 mark(myTypes.C_TYPE_DECLARATION);
             }
@@ -863,7 +867,7 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void parseArrobase() {
-            if (!is(myTypes.C_VARIANT_DECLARATION)) {
+            if (!is(myTypes.C_VARIANT_DECLARATION) && !(is(myTypes.C_TYPE_BINDING) && previousElementType(1) == myTypes.EQ)) {
                 popEndUntilScope();
             }
             mark(myTypes.C_ANNOTATION).mark(myTypes.C_MACRO_NAME);
@@ -1053,10 +1057,14 @@ public class ResParser extends CommonPsiParser {
                 IElementType nextElementType = lookAheadSkipEOL();
 
                 if (isCurrent(myTypes.C_MACRO_NAME)) {
-                    // @ |>x<|  or  @x. |>y<|
+                    // @ |>x<|  or  @x. |>y<|  or  % |>todo<|
                     if (nextElementType != myTypes.DOT && nextElementType != myTypes.LPAREN) {
-                        wrapAtom(myTypes.CA_LOWER_SYMBOL).
-                                popEndUntil(myTypes.C_ANNOTATION).popEnd();
+                        wrapAtom(myTypes.CA_LOWER_SYMBOL);
+                        if (isParent(myTypes.C_ANNOTATION)) {
+                            popEndUntil(myTypes.C_ANNOTATION).popEnd();
+                        } else if (isParent(myTypes.C_MACRO_EXPR)) {
+                            popEndUntil(myTypes.C_MACRO_EXPR).popEnd();
+                        }
                     }
                 } else if (isCurrent(myTypes.C_SCOPED_EXPR) && isCurrentScope(myTypes.LBRACE) && nextElementType == myTypes.COLON) {
                     // this is a record usage ::  { |>x<| : ...
@@ -1184,10 +1192,10 @@ public class ResParser extends CommonPsiParser {
                 }
             } else {
                 // it might be a js object
-                IElementType nextElement = lookAheadSkipEOL();
-                if (nextElement == myTypes.STRING_VALUE || nextElement == myTypes.DOT) {
+                if (isJsObjectStart()) {
+                    IElementType nextElement = lookAheadSkipEOL();
                     boolean hasDot = nextElement == myTypes.DOT;
-                    // js object detected ::  |>{<| ./"x" ___ }
+                    // js object detected ::  |>{<| ./"x" : ___ }
                     markScope(myTypes.C_JS_OBJECT, myTypes.LBRACE).advance();
                     if (hasDot) {
                         advance();
@@ -1200,6 +1208,25 @@ public class ResParser extends CommonPsiParser {
                     markScope(myTypes.C_SCOPED_EXPR, myTypes.LBRACE);
                 }
             }
+        }
+
+        private boolean isJsObjectStart() {
+            int step = 1;
+            IElementType first = lookAhead(step);
+            while (first == myTypes.EOL) {
+                first = lookAhead(++step);
+            }
+            if (first == myTypes.DOT) {
+                return true;
+            }
+            if (first == myTypes.STRING_VALUE) {
+                IElementType afterString = lookAhead(++step);
+                while (afterString == myTypes.EOL) {
+                    afterString = lookAhead(++step);
+                }
+                return afterString == myTypes.COLON;
+            }
+            return false;
         }
 
         private void parseRBrace() {

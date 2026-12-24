@@ -557,4 +557,91 @@ public class FunctionParsingTest extends ResParsingTestCase {
         assertNotNull(call);
         assertEquals("async", call.getName());
     }
+
+    @Test
+    public void test_directive_string_in_function_body_semicolon() {
+        RPsiLet e = firstOfType(parseCode("let f = () => { \"use server\"; doWork() }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("f", e.getName());
+        assertTrue(e.isFunction());
+        RPsiFunction fn = e.getFunction();
+        assertEquals("{ \"use server\"; doWork() }", fn.getBody().getText());
+        assertNull(PsiTreeUtil.findChildOfType(fn.getBody(), RPsiJsObject.class));
+
+        RPsiFunctionCall call = PsiTreeUtil.findChildOfType(fn.getBody(), RPsiFunctionCall.class);
+        assertNotNull(call);
+        assertEquals("doWork", call.getName());
+    }
+
+    @Test
+    public void test_directive_string_in_async_function_body() {
+        RPsiLet e = firstOfType(parseCode("""
+                let f = async (x) => {
+                  "use server"
+                  let res = await compute(x)
+                  res
+                }
+                """), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("f", e.getName());
+        assertTrue(e.isFunction());
+        RPsiFunction fn = e.getFunction();
+        assertNull(PsiTreeUtil.findChildOfType(fn.getBody(), RPsiJsObject.class));
+
+        RPsiLet innerLet = PsiTreeUtil.findChildOfType(fn.getBody(), RPsiLet.class);
+        assertNotNull(innerLet);
+        assertEquals("res", innerLet.getName());
+
+        RPsiFunctionCall call = PsiTreeUtil.findChildOfType(fn.getBody(), RPsiFunctionCall.class);
+        assertNotNull(call);
+        assertEquals("compute", call.getName());
+    }
+
+    @Test
+    public void test_directive_annotation_before_and_inside_function() {
+        FileBase file = parseCode("""
+                @directive("'use client'")
+                let make = () => <div />
+
+                let action = () => {
+                  @directive("'use server'")
+                  doWork()
+                }
+                """);
+        assertNoParserError(file);
+
+        List<RPsiAnnotation> annotations = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, RPsiAnnotation.class));
+        assertSize(2, annotations);
+        assertEquals("@directive", annotations.get(0).getName());
+        assertEquals("\"'use client'\"", annotations.get(0).getValue().getText());
+        assertEquals("@directive", annotations.get(1).getName());
+        assertEquals("\"'use server'\"", annotations.get(1).getValue().getText());
+
+        List<RPsiLet> lets = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, RPsiLet.class));
+        assertSize(2, lets);
+        assertEquals("make", lets.get(0).getName());
+        assertTrue(lets.get(0).isFunction());
+        assertEquals("action", lets.get(1).getName());
+        assertTrue(lets.get(1).isFunction());
+
+        RPsiFunctionCall call = PsiTreeUtil.findChildOfType(lets.get(1), RPsiFunctionCall.class);
+        assertNotNull(call);
+        assertEquals("doWork", call.getName());
+    }
+
+    @Test
+    public void test_file_level_directive_string() {
+        FileBase file = parseCode("""
+                "use client"
+                let make = () => <div />
+                """);
+        assertNoParserError(file);
+
+        RPsiLet make = firstOfType(file, RPsiLet.class);
+        assertNotNull(make);
+        assertEquals("make", make.getName());
+        assertTrue(make.isFunction());
+    }
 }

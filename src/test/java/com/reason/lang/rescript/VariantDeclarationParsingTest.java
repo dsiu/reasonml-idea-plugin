@@ -230,4 +230,106 @@ public class VariantDeclarationParsingTest extends ResParsingTestCase {
         assertEquals("c", t.getName());
         assertEquals("x", l.getName());
     }
+
+    @Test
+    public void test_unboxed_untagged_variant() {
+        var file = parseCode("""
+                @unboxed
+                type t =
+                  | String(string)
+                  | Int(int)
+                  | @as(null) Null
+                  | @as(undefined) Undefined
+                """);
+        assertNoParserError(file);
+
+        RPsiAnnotation unboxed = firstOfType(file, RPsiAnnotation.class);
+        assertEquals("@unboxed", unboxed.getName());
+
+        RPsiType e = first(typeExpressions(file));
+        assertEquals("t", e.getName());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(4, declarations);
+        assertEquals("String", declarations.get(0).getVariant().getText());
+        assertSize(1, declarations.get(0).getParametersList());
+        assertEquals("Int", declarations.get(1).getVariant().getText());
+        assertSize(1, declarations.get(1).getParametersList());
+        assertEquals("Null", declarations.get(2).getVariant().getText());
+        assertEquals("@as", PsiTreeUtil.findChildOfType(declarations.get(2), RPsiAnnotation.class).getName());
+        assertEquals("Undefined", declarations.get(3).getVariant().getText());
+        assertEquals("@as", PsiTreeUtil.findChildOfType(declarations.get(3), RPsiAnnotation.class).getName());
+    }
+
+    @Test
+    public void test_tagged_variant_with_as_inline_records() {
+        var file = parseCode("""
+                @tag("kind")
+                type shape =
+                  | @as("circle") Circle({radius: float})
+                  | @as("square") Square({side: float})
+                """);
+        assertNoParserError(file);
+
+        RPsiAnnotation tag = firstOfType(file, RPsiAnnotation.class);
+        assertEquals("@tag", tag.getName());
+        assertEquals("\"kind\"", tag.getValue().getText());
+
+        RPsiType e = first(typeExpressions(file));
+        assertEquals("shape", e.getName());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(2, declarations);
+        assertEquals("Circle", declarations.get(0).getVariant().getText());
+        RPsiRecord circleRec = PsiTreeUtil.findChildOfType(declarations.get(0), RPsiRecord.class);
+        assertNotNull(circleRec);
+        assertSize(1, circleRec.getFields());
+        assertEquals("radius", circleRec.getFields().get(0).getName());
+
+        assertEquals("Square", declarations.get(1).getVariant().getText());
+        RPsiRecord squareRec = PsiTreeUtil.findChildOfType(declarations.get(1), RPsiRecord.class);
+        assertNotNull(squareRec);
+        assertSize(1, squareRec.getFields());
+        assertEquals("side", squareRec.getFields().get(0).getName());
+    }
+
+    @Test
+    public void test_untagged_variant_literal_as() {
+        var file = parseCode("""
+                @unboxed
+                type mixed =
+                  | @as(1) One
+                  | @as(-1) NegOne
+                  | @as("foo") Foo
+                  | @as(true) True
+                  | @as(false) False
+                """);
+        assertNoParserError(file);
+
+        RPsiType e = first(typeExpressions(file));
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(5, declarations);
+        assertEquals("One", declarations.get(0).getVariant().getText());
+        assertEquals("NegOne", declarations.get(1).getVariant().getText());
+        assertEquals("Foo", declarations.get(2).getVariant().getText());
+        assertEquals("True", declarations.get(3).getVariant().getText());
+        assertEquals("False", declarations.get(4).getVariant().getText());
+    }
+
+    @Test
+    public void test_tagged_variant_without_leading_pipe() {
+        var file = parseCode("""
+                @tag("kind")
+                type shape = @as("circle") Circle({radius: float}) | @as("square") Square({side: float})
+                """);
+        assertNoParserError(file);
+
+        RPsiType e = first(typeExpressions(file));
+        assertEquals("shape", e.getName());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(2, declarations);
+        assertEquals("Circle", declarations.get(0).getVariant().getText());
+        assertEquals("Square", declarations.get(1).getVariant().getText());
+    }
 }
