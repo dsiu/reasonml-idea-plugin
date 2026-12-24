@@ -26,15 +26,21 @@ public class RescriptConsoleFilter extends ORConsoleFilter {
 
     @Override
     public @Nullable Result applyFilter(@NotNull String line, int entireLength) {
-        Pattern pattern = line.trim().startsWith("File") ? FILE_LOCATION : SYNTAX_LOCATION;
+        boolean isFileLocation = line.trim().startsWith("File");
+        Pattern pattern = isFileLocation ? FILE_LOCATION : SYNTAX_LOCATION;
         Matcher matcher = pattern.matcher(line);
         if (matcher.find()) {
             try {
-                boolean multiline = matcher.groupCount() >= 5;
                 int startPoint = entireLength - line.length();
-                int documentLine = parseInt(matcher.group(2)) - 1;
-                String multilineGroup = matcher.group(multiline ? 4 : 3);
-                int documentColumn = multilineGroup != null ? parseInt(multilineGroup) : 0;
+                int documentLine = Math.max(0, parseInt(matcher.group(2)) - 1);
+                int documentColumn;
+                if (isFileLocation) {
+                    String colGroup = matcher.group(4);
+                    documentColumn = colGroup != null ? parseInt(colGroup) : 0;
+                } else {
+                    String colGroup = matcher.group(3);
+                    documentColumn = colGroup != null ? Math.max(0, parseInt(colGroup) - 1) : 0;
+                }
                 OpenFileHyperlinkInfo hyperlinkInfo = getHyperlinkInfo(matcher.group(1), documentLine, documentColumn);
 
                 return new Result(startPoint + matcher.start(1), startPoint + matcher.end(1), hyperlinkInfo);

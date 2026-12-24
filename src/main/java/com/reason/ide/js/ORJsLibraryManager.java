@@ -11,7 +11,9 @@ import com.intellij.openapi.vfs.*;
 import com.intellij.openapi.vfs.pointers.*;
 import com.intellij.util.concurrency.*;
 import com.intellij.webcore.libraries.*;
+import com.reason.comp.*;
 import com.reason.comp.bs.*;
+import com.reason.comp.rescript.*;
 import jpsplugin.com.reason.*;
 import kotlin.*;
 import kotlin.coroutines.*;
@@ -36,15 +38,19 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
     private void runActivityLater(@NotNull Project project) {
         LOG.info("run Js library manager");
 
-        ReadAction.nonBlocking(() ->
-                        BsPlatform.findConfigFiles(project).stream().findFirst())
-                .finishOnUiThread(ModalityState.defaultModalityState(), bsConfigFileOptional -> {
-                    if (bsConfigFileOptional.isPresent()) {
-                        VirtualFile bsConfigFile = bsConfigFileOptional.get();
-                        LOG.debug("bucklescript config file", bsConfigFile);
-
-                        String baseDir = "file://" + bsConfigFile.getParent().getPath() + "/node_modules/";
-                        List<VirtualFile> sources = new ArrayList<>(readBsConfigDependencies(project, baseDir, bsConfigFile));
+        ReadAction.nonBlocking(() -> findConfigFiles(project))
+                .finishOnUiThread(ModalityState.defaultModalityState(), configFiles -> {
+                    if (!configFiles.isEmpty()) {
+                        Set<VirtualFile> sources = new LinkedHashSet<>();
+                        Set<VirtualFile> visitedConfigs = new HashSet<>();
+                        for (VirtualFile configFile : configFiles) {
+                            LOG.debug("config file", configFile);
+                            VirtualFile parent = configFile.getParent();
+                            if (parent != null) {
+                                String baseDir = "file://" + parent.getPath() + "/node_modules/";
+                                sources.addAll(readConfigDependencies(project, baseDir, configFile, visitedConfigs));
+                            }
+                        }
 
                         JSLibraryManager jsLibraryManager = JSLibraryManager.getInstance(project);
 
@@ -74,13 +80,34 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
                 .submit(AppExecutorUtil.getAppExecutorService());
     }
 
-    private @NotNull List<VirtualFile> readBsConfigDependencies(@NotNull Project project, @NotNull String nodeModulesDir, @NotNull VirtualFile bsConfigFile) {
-        List<VirtualFile> result = new ArrayList<>();
+    private static @NotNull List<VirtualFile> findConfigFiles(@NotNull Project project) {
+        LinkedHashSet<VirtualFile> configs = new LinkedHashSet<>(ResPlatform.findConfigFiles(project));
+        configs.addAll(BsPlatform.findConfigFiles(project));
+        return new ArrayList<>(configs);
+    }
 
-        LOG.debug("Read deps from", bsConfigFile);
+    private static @Nullable VirtualFile findDepConfigFile(@NotNull VirtualFile dirFile) {
+        VirtualFile configFile = dirFile.findChild(ORConstants.RESCRIPT_CONFIG_FILENAME);
+        if (configFile == null) {
+            configFile = dirFile.findChild(ORConstants.BS_CONFIG_FILENAME);
+        }
+        return configFile;
+    }
+
+    private @NotNull List<VirtualFile> readConfigDependencies(
+            @NotNull Project project,
+            @NotNull String nodeModulesDir,
+            @NotNull VirtualFile configFile,
+            @NotNull Set<VirtualFile> visitedConfigs) {
+        List<VirtualFile> result = new ArrayList<>();
+        if (!visitedConfigs.add(configFile)) {
+            return result;
+        }
+
+        LOG.debug("Read deps from", configFile);
 
         VirtualFilePointerManager vFilePointerManager = VirtualFilePointerManager.getInstance();
-        BsConfig bsConfig = BsConfigReader.read(bsConfigFile);
+        BsConfig bsConfig = BsConfigReader.read(configFile);
 
         JSLibraryManager jsLibraryManager = JSLibraryManager.getInstance(project);
         Disposable disposable = Disposer.newDisposable(jsLibraryManager, "ORJsLibraryManager");
@@ -96,14 +123,14 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
                                 }
                                 ScriptingLibraryModel bucklescriptModel = jsLibraryManager.getLibraryByName(LIB_NAME);
                                 if (bucklescriptModel != null) {
-                                    List<VirtualFile> changedSources = new ArrayList<>(bucklescriptModel.getSourceFiles());
+                                    Set<VirtualFile> changedSources = new LinkedHashSet<>(bucklescriptModel.getSourceFiles());
                                     if (pointers[0].isValid()) {
                                         VirtualFile dirFile = pointers[0].getFile();
-                                        changedSources.add(dirFile);
                                         if (dirFile != null) {
-                                            VirtualFile bsConfigDepFile = dirFile.findChild("bsconfig.json");
-                                            if (bsConfigDepFile != null) {
-                                                changedSources.addAll(readBsConfigDependencies(project, nodeModulesDir, bsConfigDepFile));
+                                            changedSources.add(dirFile);
+                                            VirtualFile depConfigFile = findDepConfigFile(dirFile);
+                                            if (depConfigFile != null) {
+                                                changedSources.addAll(readConfigDependencies(project, nodeModulesDir, depConfigFile, new HashSet<>()));
                                             }
                                         }
                                         jsLibraryManager.updateLibrary(
@@ -123,9 +150,9 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
                     result.add(dirFile);
 
                     if (dirFile.isValid()) {
-                        VirtualFile bsConfigDepFile = dirFile.findChild("bsconfig.json");
-                        if (bsConfigDepFile != null) {
-                            result.addAll(readBsConfigDependencies(project, nodeModulesDir, bsConfigDepFile));
+                        VirtualFile depConfigFile = findDepConfigFile(dirFile);
+                        if (depConfigFile != null) {
+                            result.addAll(readConfigDependencies(project, nodeModulesDir, depConfigFile, visitedConfigs));
                         }
                     }
                 }

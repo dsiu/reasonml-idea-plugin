@@ -357,4 +357,215 @@ FAILED: cannot make progress due to previous errors.                          * 
         assertEquals(12, outputInfo.colEnd);
 
     }
+
+    @Test
+    public void test_v12_syntax_error_without_failed() {
+        String stderr = """
+                
+                  Syntax error!
+                  /tmp/project/src/SynErr.res:1:13-2:0
+                
+                  1 │ let x = (1 +
+                  2 │ 
+                
+                  Did you forget to write an expression here?
+                """;
+
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : stderr.split("\n")) {
+            analyzer.onTextAvailable(line);
+        }
+
+        assertSize(1, analyzer.getOutputInfo());
+        OutputInfo info = analyzer.getOutputInfo().getFirst();
+        assertTrue(info.isError);
+        assertEquals("/tmp/project/src/SynErr.res", info.path);
+        assertEquals(1, info.lineStart);
+        assertEquals(2, info.lineEnd);
+        assertEquals(13, info.colStart);
+        assertEquals(0, info.colEnd);
+        assertEquals("Did you forget to write an expression here?", info.message);
+    }
+
+    @Test
+    public void test_v12_type_error_without_failed() {
+        String stderr = """
+                
+                  We've found a bug for you!
+                  /tmp/project/src/TypeErr.res:1:14-20
+                
+                  1 │ let x: int = "hello"
+                  2 │ 
+                
+                  This has type: string
+                  But it's expected to have type: int
+                  \s
+                  You can convert string to int with Int.fromString.
+                """;
+
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : stderr.split("\n")) {
+            analyzer.onTextAvailable(line);
+        }
+
+        assertSize(1, analyzer.getOutputInfo());
+        OutputInfo info = analyzer.getOutputInfo().getFirst();
+        assertTrue(info.isError);
+        assertEquals("/tmp/project/src/TypeErr.res", info.path);
+        assertEquals(1, info.lineStart);
+        assertEquals(1, info.lineEnd);
+        assertEquals(14, info.colStart);
+        assertEquals(20, info.colEnd);
+        assertEquals(
+                "This has type: string But it's expected to have type: int You can convert string to int with Int.fromString.",
+                info.message);
+    }
+
+    @Test
+    public void test_v12_warning_with_unindented_footer() {
+        String stderr = """
+                
+                  Warning number 27
+                  /tmp/project/src/Warn.res:1:13
+                
+                  1 │ let f = (a, b) => a + 1
+                  2 │ 
+                
+                  unused variable b.
+                
+                Fix this by:
+                - Deleting the variable if it's not used anymore.
+                - Prepending the variable name with `_` (like `_b`) to ignore that the variable is unused.
+                - Using the variable somewhere.
+                """;
+
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : stderr.split("\n")) {
+            analyzer.onTextAvailable(line);
+        }
+
+        assertSize(1, analyzer.getOutputInfo());
+        OutputInfo info = analyzer.getOutputInfo().getFirst();
+        assertFalse(info.isError);
+        assertEquals("/tmp/project/src/Warn.res", info.path);
+        assertEquals(1, info.lineStart);
+        assertEquals(1, info.lineEnd);
+        assertEquals(13, info.colStart);
+        assertEquals(14, info.colEnd);
+        assertEquals(
+                "unused variable b. Fix this by: - Deleting the variable if it's not used anymore. - Prepending the variable name with `_` (like `_b`) to ignore that the variable is unused. - Using the variable somewhere.",
+                info.message);
+    }
+
+    @Test
+    public void test_v12_multi_blocks_without_failed() {
+        String stderr = """
+                Error in my-app
+                
+                  Warning number 27
+                  /tmp/project/src/Warn.res:1:13
+                
+                  1 │ let f = (a, b) => a + 1
+                  2 │ 
+                
+                  unused variable b.
+                
+                Fix this by:
+                - Deleting the variable if it's not used anymore.
+                
+                  We've found a bug for you!
+                  /tmp/project/src/TypeErr.res:1:14-20
+                
+                  1 │ let x: int = "hello"
+                  2 │ 
+                
+                  This has type: string
+                  But it's expected to have type: int
+                
+                Error in my-app
+                
+                  Syntax error!
+                  /tmp/project/src/SynErr.res:1:13-2:0
+                
+                  1 │ let x = (1 +
+                  2 │ 
+                
+                  Did you forget to write an expression here?
+                
+                Incremental build failed.
+                """;
+
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : stderr.split("\n")) {
+            analyzer.onTextAvailable(line);
+        }
+
+        assertSize(3, analyzer.getOutputInfo());
+
+        OutputInfo warn = analyzer.getOutputInfo().get(0);
+        assertFalse(warn.isError);
+        assertEquals("/tmp/project/src/Warn.res", warn.path);
+        assertEquals(1, warn.lineStart);
+        assertEquals(13, warn.colStart);
+        assertEquals(14, warn.colEnd);
+        assertEquals("unused variable b. Fix this by: - Deleting the variable if it's not used anymore.", warn.message);
+
+        OutputInfo typeErr = analyzer.getOutputInfo().get(1);
+        assertTrue(typeErr.isError);
+        assertEquals("/tmp/project/src/TypeErr.res", typeErr.path);
+        assertEquals(1, typeErr.lineStart);
+        assertEquals(14, typeErr.colStart);
+        assertEquals(20, typeErr.colEnd);
+        assertEquals("This has type: string But it's expected to have type: int", typeErr.message);
+
+        OutputInfo synErr = analyzer.getOutputInfo().get(2);
+        assertTrue(synErr.isError);
+        assertEquals("/tmp/project/src/SynErr.res", synErr.path);
+        assertEquals(1, synErr.lineStart);
+        assertEquals(2, synErr.lineEnd);
+        assertEquals(13, synErr.colStart);
+        assertEquals(0, synErr.colEnd);
+        assertEquals("Did you forget to write an expression here?", synErr.message);
+    }
+
+    @Test
+    public void test_v12_perf_1000_lines() {
+        String block = """
+                  We've found a bug for you!
+                  /tmp/project/src/Perf.res:10:14-20
+                
+                  9  │ let a = 1
+                  10 │ let x: int = "hello"
+                  11 │ let b = 2
+                
+                  This has type: string
+                  But it's expected to have type: int
+                
+                """;
+        String[] blockLines = block.split("\n", -1);
+        java.util.List<String> lines = new java.util.ArrayList<>(1050);
+        int blocks = 0;
+        while (lines.size() < 1000) {
+            java.util.Collections.addAll(lines, blockLines);
+            blocks++;
+        }
+        lines.add("Incremental build failed.");
+
+        // Warmup
+        RescriptOutputAnalyzer warmup = new RescriptOutputAnalyzer();
+        for (String line : lines) {
+            warmup.onTextAvailable(line);
+        }
+
+        long startNs = System.nanoTime();
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : lines) {
+            analyzer.onTextAvailable(line);
+        }
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+
+        System.out.println("RescriptOutputAnalyzer 1000-line parse time: " + elapsedMs + " ms (" + lines.size() + " lines, " + blocks + " blocks)");
+        assertSize(blocks, analyzer.getOutputInfo());
+        assertTrue("Expected < 50ms for 1000-line log, got " + elapsedMs + "ms", elapsedMs < 50);
+    }
 }
