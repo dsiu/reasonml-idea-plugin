@@ -80,13 +80,15 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
                 .submit(AppExecutorUtil.getAppExecutorService());
     }
 
-    private static @NotNull List<VirtualFile> findConfigFiles(@NotNull Project project) {
+    @VisibleForTesting
+    static @NotNull List<VirtualFile> findConfigFiles(@NotNull Project project) {
         LinkedHashSet<VirtualFile> configs = new LinkedHashSet<>(ResPlatform.findConfigFiles(project));
         configs.addAll(BsPlatform.findConfigFiles(project));
         return new ArrayList<>(configs);
     }
 
-    private static @Nullable VirtualFile findDepConfigFile(@NotNull VirtualFile dirFile) {
+    @VisibleForTesting
+    static @Nullable VirtualFile findDepConfigFile(@NotNull VirtualFile dirFile) {
         VirtualFile configFile = dirFile.findChild(ORConstants.RESCRIPT_CONFIG_FILENAME);
         if (configFile == null) {
             configFile = dirFile.findChild(ORConstants.BS_CONFIG_FILENAME);
@@ -94,7 +96,8 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
         return configFile;
     }
 
-    private @NotNull List<VirtualFile> readConfigDependencies(
+    @VisibleForTesting
+    @NotNull List<VirtualFile> readConfigDependencies(
             @NotNull Project project,
             @NotNull String nodeModulesDir,
             @NotNull VirtualFile configFile,
@@ -158,7 +161,7 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
                 }
             }
         } finally {
-            disposable.dispose();
+            Disposer.dispose(disposable);
         }
 
         return result;

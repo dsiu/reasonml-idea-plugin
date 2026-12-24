@@ -195,4 +195,87 @@ public class BsConfigReaderTest extends ORBasePlatformTestCase {
         assertNull(bsConfig.getWarningsError());
         assertFalse(bsConfig.isLetUnwrapEnabled());
     }
+
+    @Test
+    public void testOpenFlagEdgeCases() {
+        assertEmpty(BsConfigReader.parse("{\"name\": \"x\", \"compiler-flags\": [\"-open\", \"-w +A\"]}").getOpenedDeps());
+        assertEmpty(BsConfigReader.parse("{\"name\": \"x\", \"compiler-flags\": [\"-open\", \"   \"]}").getOpenedDeps());
+        assertEmpty(BsConfigReader.parse("{\"name\": \"x\", \"compiler-flags\": [\"-open\"]}").getOpenedDeps());
+        assertEmpty(BsConfigReader.parse("{\"name\": \"x\", \"compiler-flags\": [\"-open   \"]}").getOpenedDeps());
+
+        BsConfig validConfig = BsConfigReader.parse(
+                "{\"name\": \"x\", \"compiler-flags\": [\"-w +A\", \"-open\", \"RealMod\", \"-open   \"]}");
+        assertSize(1, validConfig.getOpenedDeps());
+        assertContainsElements(validConfig.getOpenedDeps(), "RealMod");
+    }
+
+    @Test
+    public void testAddDependencyIgnoresEmptyString() {
+        BsConfig bsConfig = BsConfigReader.parse("{\"name\": \"x\", \"dependencies\": [\"a\"]}");
+        bsConfig.addDependency("");
+        assertSize(1, bsConfig.getDependencies());
+        assertContainsElements(bsConfig.getDependencies(), "a");
+        assertFalse(bsConfig.getDependencies().contains(""));
+
+        bsConfig.addDependency("b");
+        assertSize(2, bsConfig.getDependencies());
+        assertContainsElements(bsConfig.getDependencies(), "a", "b");
+    }
+
+    @Test
+    public void testNormalizeTrailingCommasPreservesStringsAndComments() {
+        String json = "{\n" +
+                "  // line comment with , } and , ]\n" +
+                "  \"name\": \"a \\\"quoted\\\", ] , } value\",\n" +
+                "  /* block comment with , } and , ] */\n" +
+                "  \"sources\": [\"src\", ],\n" +
+                "  \"dependencies\": [\"dep-a\", ],\n" +
+                "},";
+        BsConfig bsConfig = BsConfigReader.parse(json);
+        assertEquals("a \"quoted\", ] , } value", bsConfig.getName());
+        assertContainsElements(bsConfig.getSources(), "src");
+        assertContainsElements(bsConfig.getDependencies(), "dep-a");
+    }
+
+    @Test
+    public void testLegacyAndV12KeysMergeAdditively() {
+        String json = "{" +
+                "\"name\": \"merged\"," +
+                "\"bs-dependencies\": [\"legacy-dep\"]," +
+                "\"dependencies\": [\"v12-dep\"]," +
+                "\"bs-dev-dependencies\": [\"legacy-dev\"]," +
+                "\"dev-dependencies\": [\"v12-dev\"]," +
+                "\"bsc-flags\": [\"-open LegacyOpen\"]," +
+                "\"compiler-flags\": [\"-open V12Open\", \"-w +A\"]" +
+                "}";
+        BsConfig bsConfig = BsConfigReader.parse(json);
+        assertSize(2, bsConfig.getDependencies());
+        assertContainsElements(bsConfig.getDependencies(), "legacy-dep", "v12-dep");
+        assertSize(2, bsConfig.getDevDependencies());
+        assertContainsElements(bsConfig.getDevDependencies(), "legacy-dev", "v12-dev");
+        assertSize(3, bsConfig.getBscFlags());
+        assertContainsElements(bsConfig.getBscFlags(), "-open LegacyOpen", "-open V12Open", "-w +A");
+        assertSize(2, bsConfig.getOpenedDeps());
+        assertContainsElements(bsConfig.getOpenedDeps(), "LegacyOpen", "V12Open");
+    }
+
+    @Test
+    public void testMalformedNestedFieldValues() {
+        BsConfig bsConfig = BsConfigReader.parse(
+                "{\"name\": \"x\", \"namespace\": {}, " +
+                "\"experimental-features\": {\"LetUnwrap\": \"yes\", \"Num\": 1, \"Flag\": true}, " +
+                "\"warnings\": {\"error\": false}, " +
+                "\"dependencies\": [\"ok\", \"\", 42, null]}");
+        assertFalse(bsConfig.hasNamespace());
+        assertEquals("", bsConfig.getNamespace());
+        assertEquals(Map.of("Flag", true), bsConfig.getExperimentalFeatures());
+        assertFalse(bsConfig.isLetUnwrapEnabled());
+        assertTrue(bsConfig.isExperimentalFeatureEnabled("Flag"));
+        assertEquals("false", bsConfig.getWarningsError());
+        assertSize(1, bsConfig.getDependencies());
+        assertContainsElements(bsConfig.getDependencies(), "ok");
+
+        BsConfig numericErrorConfig = BsConfigReader.parse("{\"name\": \"x\", \"warnings\": {\"error\": 123}}");
+        assertNull(numericErrorConfig.getWarningsError());
+    }
 }

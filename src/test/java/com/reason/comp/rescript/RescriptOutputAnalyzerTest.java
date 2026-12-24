@@ -568,4 +568,104 @@ FAILED: cannot make progress due to previous errors.                          * 
         assertSize(blocks, analyzer.getOutputInfo());
         assertTrue("Expected < 50ms for 1000-line log, got " + elapsedMs + "ms", elapsedMs < 50);
     }
+
+    @Test
+    public void test_v12_warning_configured_as_error_without_failed() {
+        String stderr = """
+                  Warning number 27 (configured as error)
+                  /tmp/project/src/WarnErr.res:4:7-12
+                
+                  4 │ let f = (unused) => 1
+                
+                  unused variable unused.
+                """;
+
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : stderr.split("\n")) {
+            analyzer.onTextAvailable(line);
+        }
+
+        assertSize(1, analyzer.getOutputInfo());
+        OutputInfo info = analyzer.getOutputInfo().getFirst();
+        assertTrue(info.isError);
+        assertEquals("/tmp/project/src/WarnErr.res", info.path);
+        assertEquals(4, info.lineStart);
+        assertEquals(4, info.lineEnd);
+        assertEquals(7, info.colStart);
+        assertEquals(12, info.colEnd);
+        assertEquals("unused variable unused.", info.message);
+    }
+
+    @Test
+    public void test_syntax_error_terminated_by_process_finished_and_rescript_prefix() {
+        String[] linesProcessFinished = new String[]{
+                "  Syntax error!",
+                "  /tmp/project/src/A.res:1:5-8",
+                "",
+                "  1 │ let = 1",
+                "",
+                "  Expected identifier",
+                "Process finished in 42ms",
+                "  should not be appended",
+        };
+        RescriptOutputAnalyzer analyzer1 = new RescriptOutputAnalyzer();
+        for (String line : linesProcessFinished) {
+            analyzer1.onTextAvailable(line);
+        }
+        assertSize(1, analyzer1.getOutputInfo());
+        assertEquals("Expected identifier", analyzer1.getOutputInfo().getFirst().message);
+
+        String[] linesRescriptPrefix = new String[]{
+                "  Syntax error!",
+                "  /tmp/project/src/B.res:2:3-6",
+                "",
+                "  2 │ let = 2",
+                "",
+                "  Unexpected token",
+                "rescript: [2/5] src/Other.cmj",
+                "  should also not be appended",
+        };
+        RescriptOutputAnalyzer analyzer2 = new RescriptOutputAnalyzer();
+        for (String line : linesRescriptPrefix) {
+            analyzer2.onTextAvailable(line);
+        }
+        assertSize(1, analyzer2.getOutputInfo());
+        assertEquals("Unexpected token", analyzer2.getOutputInfo().getFirst().message);
+    }
+
+    @Test
+    public void test_syntax_error_followed_by_legacy_file_location_with_whitespace_error_line() {
+        String[] lines = new String[]{
+                "  Syntax error!",
+                "  /tmp/project/src/First.res:1:10-12",
+                "",
+                "  1 │ let x = +",
+                "",
+                "  Did you forget an expression?",
+                "File \"/tmp/project/src/Second.res\", line 5, characters 4-9:",
+                "Error: Type mismatch",
+                "    ",
+                "  expected int",
+        };
+
+        RescriptOutputAnalyzer analyzer = new RescriptOutputAnalyzer();
+        for (String line : lines) {
+            analyzer.onTextAvailable(line);
+        }
+
+        assertSize(2, analyzer.getOutputInfo());
+
+        OutputInfo first = analyzer.getOutputInfo().get(0);
+        assertTrue(first.isError);
+        assertEquals("/tmp/project/src/First.res", first.path);
+        assertEquals("Did you forget an expression?", first.message);
+
+        OutputInfo second = analyzer.getOutputInfo().get(1);
+        assertTrue(second.isError);
+        assertEquals("/tmp/project/src/Second.res", second.path);
+        assertEquals(5, second.lineStart);
+        assertEquals(4, second.colStart);
+        assertEquals(9, second.colEnd);
+        assertEquals("Type mismatch expected int", second.message);
+    }
 }

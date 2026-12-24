@@ -75,6 +75,60 @@ public class RescriptConsoleFilterTest extends BasePlatformTestCase {
         assertEquals(12, filter.lastColumn);
     }
 
+    @Test
+    public void test_v12_zero_line_and_column_clamped() {
+        String line = "  /project/src/Zero.res:0:0\n";
+
+        MemoryRescriptConsoleFilter filter = new MemoryRescriptConsoleFilter(myFixture.getProject());
+        Filter.Result result = filter.applyFilter(line, line.length());
+
+        assertNotNull(result);
+        assertEquals("/project/src/Zero.res", filter.lastFilePath);
+        assertEquals(0, filter.lastLine);
+        assertEquals(0, filter.lastColumn);
+    }
+
+    @Test
+    public void test_entire_length_offset_applied() {
+        String line = "  /project/src/Offset.res:3:7\n";
+        int prefixLength = 100;
+
+        MemoryRescriptConsoleFilter filter = new MemoryRescriptConsoleFilter(myFixture.getProject());
+        Filter.Result result = filter.applyFilter(line, prefixLength + line.length());
+
+        assertNotNull(result);
+        Filter.ResultItem resultItem = result.getResultItems().get(0);
+        assertEquals(prefixLength + 2, resultItem.getHighlightStartOffset());
+        assertEquals(prefixLength + 25, resultItem.getHighlightEndOffset());
+        assertEquals("/project/src/Offset.res", filter.lastFilePath);
+        assertEquals(2, filter.lastLine);
+        assertEquals(6, filter.lastColumn);
+    }
+
+    @Test
+    public void test_legacy_multiline_file_location() {
+        String line = "File \"/project/src/Multi.res\", lines 10-12, characters 5-8:\n";
+
+        MemoryRescriptConsoleFilter filter = new MemoryRescriptConsoleFilter(myFixture.getProject());
+        Filter.Result result = filter.applyFilter(line, line.length());
+
+        assertNotNull(result);
+        Filter.ResultItem resultItem = result.getResultItems().get(0);
+        assertEquals(6, resultItem.getHighlightStartOffset());
+        assertEquals(28, resultItem.getHighlightEndOffset());
+        assertEquals("/project/src/Multi.res", filter.lastFilePath);
+        assertEquals(9, filter.lastLine);
+        assertEquals(5, filter.lastColumn);
+    }
+
+    @Test
+    public void test_non_matching_line_returns_null() {
+        String line = "  This has type: string\n";
+
+        MemoryRescriptConsoleFilter filter = new MemoryRescriptConsoleFilter(myFixture.getProject());
+        assertNull(filter.applyFilter(line, line.length()));
+    }
+
     static class MemoryRescriptConsoleFilter extends RescriptConsoleFilter {
         String lastFilePath;
         int lastLine = -1;

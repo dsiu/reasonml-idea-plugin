@@ -133,6 +133,18 @@ public class ResConfigReaderTest extends ORBasePlatformTestCase {
     }
 
     @Test
+    public void testImplicitRescriptRuntimeIgnoredWhenNotDirectory() {
+        myFixture.addFileToProject("fileRuntime/node_modules/@rescript/runtime", "plain file, not a directory");
+        PsiFile configPsi = myFixture.addFileToProject("fileRuntime/rescript.json",
+                "{\"name\": \"v12-file-runtime\", \"dependencies\": [\"@rescript/react\"]}");
+
+        BsConfig config = ResConfigReader.read(configPsi.getVirtualFile());
+        assertContainsElements(config.getDependencies(), "@rescript/react");
+        assertSize(1, config.getDependencies());
+        assertFalse(config.getDependencies().contains(ORConstants.RESCRIPT_RUNTIME_DEPENDENCY));
+    }
+
+    @Test
     public void testJsIconProviderRecognizesBsAndResSuffixes() {
         assertTrue(JsIconProvider.isBsJsFileName("App.bs.js"));
         assertTrue(JsIconProvider.isBsJsFileName("App.res.mjs"));
