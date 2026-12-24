@@ -90,33 +90,35 @@ public class ResParser extends CommonPsiParser {
                 }
                 // Special analysis when inside an interpolation string
                 else if (is(myTypes.C_INTERPOLATION_EXPR)
-                        || is(myTypes.C_INTERPOLATION_PART)
-                        || is(myTypes.C_INTERPOLATION_REF)) {
+                        || is(myTypes.C_INTERPOLATION_PART)) {
                     if (tokenType == myTypes.JS_STRING_CLOSE) {
-                        if (is(myTypes.C_INTERPOLATION_REF)) {
-                            // not closed ref
-                            dropLatest();
-                        }
                         popEndUntil(myTypes.C_INTERPOLATION_EXPR).advance().popEnd();
                     } else if (tokenType == myTypes.DOLLAR) {
                         IElementType nextElementType = rawLookup(1);
                         if (nextElementType == myTypes.LBRACE) {
-                            if (is(myTypes.C_INTERPOLATION_REF)) {
-                                dropLatest();
-                            }
-                            advance().advance().markScope(myTypes.C_INTERPOLATION_REF, myTypes.LBRACE);
+                            advance().advance().markScope(myTypes.C_INTERPOLATION_REF, myTypes.LBRACE)
+                                    .markHolder(myTypes.H_PLACE_HOLDER);
                         } else {
                             remapCurrentToken(myTypes.STRING_VALUE);
                         }
-                    } else if (is(myTypes.C_INTERPOLATION_REF) && tokenType == myTypes.RBRACE) {
-                        popEnd().advance();
-                    } else if (is(myTypes.C_INTERPOLATION_REF) && tokenType == myTypes.LBRACE) {
-                        markScope(myTypes.C_SCOPED_EXPR, myTypes.LBRACE);
-                    } else if (is(myTypes.C_INTERPOLATION_REF) && tokenType == myTypes.JS_STRING_OPEN) {
-                        parseTemplateStringOpen();
                     } else if (tokenType == myTypes.LBRACE || tokenType == myTypes.RBRACE) {   // not a ref
                         remapCurrentToken(myTypes.STRING_VALUE);
                     }
+                } else if (tokenType == myTypes.JS_STRING_CLOSE && in(myTypes.C_INTERPOLATION_EXPR)) {
+                    if (in(myTypes.C_INTERPOLATION_REF)) {
+                        popEndUntil(myTypes.C_INTERPOLATION_REF);
+                        dropLatest();
+                    }
+                    popEndUntil(myTypes.C_INTERPOLATION_EXPR).advance().popEnd();
+                } else if (tokenType == myTypes.DOLLAR && rawLookup(1) == myTypes.LBRACE && in(myTypes.C_INTERPOLATION_REF)) {
+                    popEndUntil(myTypes.C_INTERPOLATION_REF);
+                    dropLatest();
+                    advance().advance().markScope(myTypes.C_INTERPOLATION_REF, myTypes.LBRACE)
+                            .markHolder(myTypes.H_PLACE_HOLDER);
+                } else if (tokenType == myTypes.ASYNC) {
+                    parseAsync();
+                } else if (tokenType == myTypes.AWAIT) {
+                    parseAwait();
                 } else if (tokenType == myTypes.EQ) {
                     parseEq();
                 } else if (tokenType == myTypes.COLON_EQ) {
@@ -247,9 +249,110 @@ public class ResParser extends CommonPsiParser {
                 }
             }
 
-            if (is(myTypes.C_INTERPOLATION_REF)) {
+            if (in(myTypes.C_INTERPOLATION_REF)) {
+                popEndUntil(myTypes.C_INTERPOLATION_REF);
                 dropLatest();
             }
+        }
+
+        private void parseAsync() {
+            if (isAsyncFunction()) {
+                mark(myTypes.C_FUNCTION_EXPR).advance();
+            } else {
+                remapCurrentToken(myTypes.LIDENT);
+                parseLIdent();
+            }
+        }
+
+        private boolean isAsyncFunction() {
+            if (previousElementType(1) == myTypes.DOT) {
+                return false;
+            }
+            int step = 1;
+            IElementType next = lookAhead(step);
+            while (next == myTypes.EOL) {
+                next = lookAhead(++step);
+            }
+            if (next == myTypes.LIDENT || next == myTypes.UNDERSCORE || next == myTypes.ASYNC || next == myTypes.AWAIT) {
+                IElementType afterParam = lookAhead(++step);
+                while (afterParam == myTypes.EOL) {
+                    afterParam = lookAhead(++step);
+                }
+                return afterParam == myTypes.ARROW;
+            }
+            if (next == myTypes.LPAREN) {
+                int depth = 1;
+                while (depth > 0) {
+                    IElementType t = lookAhead(++step);
+                    if (t == null) {
+                        return false;
+                    }
+                    if (t == myTypes.LPAREN) {
+                        depth++;
+                    } else if (t == myTypes.RPAREN) {
+                        depth--;
+                    }
+                }
+                IElementType afterParen = lookAhead(++step);
+                while (afterParen == myTypes.EOL) {
+                    afterParen = lookAhead(++step);
+                }
+                return afterParen == myTypes.ARROW || afterParen == myTypes.COLON;
+            }
+            return false;
+        }
+
+        private void parseAwait() {
+            if (isAwaitExpression()) {
+                return;
+            }
+            remapCurrentToken(myTypes.LIDENT);
+            parseLIdent();
+        }
+
+        private boolean isAwaitExpression() {
+            if (previousElementType(1) == myTypes.DOT) {
+                return false;
+            }
+            if (is(myTypes.C_EXTERNAL_DECLARATION)
+                    || is(myTypes.C_LET_DECLARATION)
+                    || is(myTypes.C_TYPE_DECLARATION)
+                    || is(myTypes.C_DECONSTRUCTION)
+                    || is(myTypes.C_TAG_START)
+                    || isCurrent(myTypes.C_RECORD_EXPR)
+                    || isCurrent(myTypes.C_MACRO_NAME)
+                    || (strictlyIn(myTypes.C_TAG_START) && !isCurrent(myTypes.C_TAG_PROP_VALUE))
+                    || (isCurrent(myTypes.C_PARAMETERS) && (isParent(myTypes.C_FUNCTION_EXPR) || isParent(myTypes.C_FUNCTION_CALL)))) {
+                return false;
+            }
+            IElementType next = lookAhead(1);
+            return next == myTypes.LIDENT
+                    || next == myTypes.UIDENT
+                    || next == myTypes.LPAREN
+                    || next == myTypes.LBRACE
+                    || next == myTypes.LBRACKET
+                    || next == myTypes.SOME
+                    || next == myTypes.NONE
+                    || next == myTypes.SWITCH
+                    || next == myTypes.IF
+                    || next == myTypes.TRY
+                    || next == myTypes.ASYNC
+                    || next == myTypes.AWAIT
+                    || next == myTypes.POLY_VARIANT
+                    || next == myTypes.INT_VALUE
+                    || next == myTypes.FLOAT_VALUE
+                    || next == myTypes.STRING_VALUE
+                    || next == myTypes.BOOL_VALUE
+                    || next == myTypes.CHAR_VALUE
+                    || next == myTypes.JS_STRING_OPEN
+                    || next == myTypes.LIST
+                    || next == myTypes.PERCENT
+                    || next == myTypes.UNIT
+                    || next == myTypes.REGEX_VALUE
+                    || next == myTypes.EXCLAMATION_MARK
+                    || next == myTypes.MINUS
+                    || next == myTypes.MINUSDOT
+                    || next == myTypes.BITWISE_NOT;
         }
 
         private void parseTypeArgument() {
@@ -315,7 +418,10 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void parseUnderscore() {
-            if (is(myTypes.C_PARAMETERS)) {
+            if (is(myTypes.C_FUNCTION_EXPR)) {
+                mark(myTypes.C_PARAMETERS)
+                        .mark(myTypes.C_PARAM_DECLARATION).wrapAtom(myTypes.CA_LOWER_SYMBOL);
+            } else if (is(myTypes.C_PARAMETERS)) {
                 boolean inCall = isParent(myTypes.C_FUNCTION_CALL) || isParent(myTypes.C_FUNCTOR_CALL);
                 mark(inCall ? myTypes.C_PARAM : myTypes.C_PARAM_DECLARATION);
             } else {
@@ -377,8 +483,11 @@ public class ResParser extends CommonPsiParser {
                 // skip
                 //}
                 // let _ = { key: a |>?<| ... }
+                // skip optional record values/patterns: { key: |>?<|opt } or { key: |>?<|Some(x) }
                 else if (isFound(myTypes.C_FIELD_VALUE)) {
-                    if (!inAny(myTypes.C_TERNARY) && previousElementType(1) != myTypes.EQ) {
+                    if (!inAny(myTypes.C_TERNARY)
+                            && previousElementType(1) != myTypes.EQ
+                            && previousElementType(1) != myTypes.COLON) {
                         if (inScopeOrAny(myTypes.H_PLACE_HOLDER, myTypes.H_COLLECTION_ITEM)) { // a new ternary
                             parseTernary(getIndex());
                         }
@@ -994,6 +1103,10 @@ public class ResParser extends CommonPsiParser {
 
         private void parseRBrace() {
             Marker scope = popEndUntilOneOfElementType(myTypes.LBRACE, myTypes.RECORD, myTypes.SWITCH);
+            if (scope != null && scope.isCompositeType(myTypes.C_INTERPOLATION_REF)) {
+                popEnd().advance();
+                return;
+            }
             advance();
 
             if (scope != null) {

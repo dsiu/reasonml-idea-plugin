@@ -285,4 +285,45 @@ public class LetParsingTest extends ResParsingTestCase {
         assertEquals("\"\\\\\"", e.getName());
         assertNull(PsiTreeUtil.findChildOfType(e, PsiComment.class));
     }
+
+    @Test
+    public void test_exotic_identifier() {
+        RPsiLet e = firstOfType(parseCode("let \\\"foo-bar\" = 1"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("\"foo-bar\"", e.getName());
+        assertFalse(e.isFunction());
+        assertEquals("1", e.getBinding().getText());
+    }
+
+    @Test
+    public void test_exotic_operator_function() {
+        RPsiLet e = firstOfType(parseCode("let \\\"+\" = (a, b) => a + b"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEquals("\"+\"", e.getName());
+        assertTrue(e.isFunction());
+        RPsiFunction fn = e.getFunction();
+        assertSize(2, fn.getParameters());
+        assertEquals("a", fn.getParameters().get(0).getName());
+        assertEquals("b", fn.getParameters().get(1).getName());
+        assertEquals("a + b", fn.getBody().getText());
+    }
+
+    @Test
+    public void test_exotic_identifier_with_signature_and_keyword() {
+        FileBase file = parseCode("""
+                let \\"foo-bar": int = 1
+                let \\"let" = 42
+                """);
+        assertNoParserError(file);
+
+        List<RPsiLet> lets = ORUtil.findImmediateChildrenOfClass(file, RPsiLet.class);
+        assertSize(2, lets);
+        assertEquals("\"foo-bar\"", lets.get(0).getName());
+        assertEquals("int", lets.get(0).getSignature().getText());
+        assertEquals("1", lets.get(0).getBinding().getText());
+        assertEquals("\"let\"", lets.get(1).getName());
+        assertEquals("42", lets.get(1).getBinding().getText());
+    }
 }

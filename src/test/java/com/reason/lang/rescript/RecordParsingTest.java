@@ -164,4 +164,65 @@ public class RecordParsingTest extends ResParsingTestCase {
         assertEquals("dataTestId", fields.get(5).getName());
         assertEquals("onClick", fields.get(6).getName());
     }
+
+    @Test
+    public void test_optional_values() {
+        RPsiLet e = firstOfType(parseCode("let r = {a: ?opt, b: 1, c: ?Some(2)}"), RPsiLet.class);
+        assertNoParserError(e);
+
+        assertEmpty(PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(3, fields);
+        assertEquals("a", fields.get(0).getName());
+        assertEquals("?opt", fields.get(0).getValue().getText());
+        assertEquals("b", fields.get(1).getName());
+        assertEquals("1", fields.get(1).getValue().getText());
+        assertEquals("c", fields.get(2).getName());
+        assertEquals("?Some(2)", fields.get(2).getValue().getText());
+    }
+
+    @Test
+    public void test_optional_patterns() {
+        RPsiSwitch e = firstOfType(parseCode("""
+                let f = r => switch r {
+                  | {a: ?Some(x)} => x
+                  | {a: ?None} => 0
+                }
+                """), RPsiSwitch.class);
+        assertNoParserError(e);
+
+        assertEmpty(PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
+        List<RPsiPatternMatch> patterns = e.getPatterns();
+        assertSize(2, patterns);
+
+        RPsiRecord r0 = PsiTreeUtil.findChildOfType(patterns.get(0), RPsiRecord.class);
+        assertNotNull(r0);
+        assertSize(1, r0.getFields());
+        assertEquals("a", r0.getFields().get(0).getName());
+        assertEquals("?Some(x)", r0.getFields().get(0).getValue().getText());
+        assertEquals("x", patterns.get(0).getBody().getText());
+
+        RPsiRecord r1 = PsiTreeUtil.findChildOfType(patterns.get(1), RPsiRecord.class);
+        assertNotNull(r1);
+        assertSize(1, r1.getFields());
+        assertEquals("a", r1.getFields().get(0).getName());
+        assertEquals("?None", r1.getFields().get(0).getValue().getText());
+        assertEquals("0", patterns.get(1).getBody().getText());
+    }
+
+    @Test
+    public void test_optional_value_with_ternary_sibling() {
+        RPsiRecord e = firstOfType(parseCode("let r = {a: ?opt, b: cond ? 1 : 2}"), RPsiRecord.class);
+        assertNoParserError(e);
+
+        List<RPsiRecordField> fields = e.getFields();
+        assertSize(2, fields);
+        assertEquals("a", fields.get(0).getName());
+        assertEquals("?opt", fields.get(0).getValue().getText());
+        assertEquals("b", fields.get(1).getName());
+        assertEquals("cond ? 1 : 2", fields.get(1).getValue().getText());
+        assertSize(1, PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
+        assertNotNull(ORUtil.findImmediateFirstChildOfClass(fields.get(1).getValue(), RPsiTernary.class));
+    }
 }
