@@ -120,4 +120,114 @@ public class VariantDeclarationParsingTest extends ResParsingTestCase {
         assertEquals("B", declarations.get(1).getVariant().getText());
         assertEquals("C", declarations.get(2).getVariant().getText());
     }
+
+    @Test
+    public void test_variant_type_spreads() {
+        RPsiType e = first(typeExpressions(parseCode("type c = | ...a | ...b | Extra(int)")));
+        assertNoParserError(e);
+
+        List<RPsiMixinField> spreads = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiMixinField.class);
+        assertSize(2, spreads);
+        assertEquals("...a", spreads.get(0).getText());
+        assertEquals("...b", spreads.get(1).getText());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(1, declarations);
+        assertEquals("Extra", declarations.get(0).getVariant().getText());
+        assertEquals(myTypes.A_VARIANT_NAME, declarations.get(0).getVariant().getNode().getElementType());
+        assertSize(1, declarations.get(0).getParametersList());
+    }
+
+    @Test
+    public void test_variant_type_spreads_multiline() {
+        RPsiType e = first(typeExpressions(parseCode("""
+                type c =
+                  | ...a
+                  | ...b
+                  | Extra(int)
+                """)));
+        assertNoParserError(e);
+
+        List<RPsiMixinField> spreads = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiMixinField.class);
+        assertSize(2, spreads);
+        assertEquals("...a", spreads.get(0).getText());
+        assertEquals("...b", spreads.get(1).getText());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(1, declarations);
+        assertEquals("Extra", declarations.get(0).getVariant().getText());
+        assertSize(1, declarations.get(0).getParametersList());
+    }
+
+    @Test
+    public void test_variant_type_spreads_only() {
+        RPsiType e = first(typeExpressions(parseCode("type c = | ...a | ...b")));
+        assertNoParserError(e);
+
+        List<RPsiMixinField> spreads = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiMixinField.class);
+        assertSize(2, spreads);
+        assertEquals("...a", spreads.get(0).getText());
+        assertEquals("...b", spreads.get(1).getText());
+        assertEmpty(ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class));
+    }
+
+    @Test
+    public void test_variant_type_spread_after_constructor() {
+        RPsiType e = first(typeExpressions(parseCode("type c = | Extra | ...a")));
+        assertNoParserError(e);
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(1, declarations);
+        assertEquals("Extra", declarations.get(0).getVariant().getText());
+
+        List<RPsiMixinField> spreads = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiMixinField.class);
+        assertSize(1, spreads);
+        assertEquals("...a", spreads.get(0).getText());
+    }
+
+    @Test
+    public void test_variant_type_spread_qualified_and_parameterized() {
+        RPsiType e = first(typeExpressions(parseCode("type c = | ...M.a | ...N.b<int> | Extra({ x: int })")));
+        assertNoParserError(e);
+
+        List<RPsiMixinField> spreads = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiMixinField.class);
+        assertSize(2, spreads);
+        assertEquals("...M.a", spreads.get(0).getText());
+        assertEquals("...N.b<int>", spreads.get(1).getText());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(1, declarations);
+        assertEquals("Extra", declarations.get(0).getVariant().getText());
+        RPsiRecord record = PsiTreeUtil.findChildOfType(declarations.get(0), RPsiRecord.class);
+        assertNotNull(record);
+        assertSize(1, record.getFields());
+    }
+
+    @Test
+    public void test_variant_type_spread_without_leading_pipe() {
+        RPsiType e = first(typeExpressions(parseCode("type c = ...a | ...b | Extra")));
+        assertNoParserError(e);
+
+        List<RPsiMixinField> spreads = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiMixinField.class);
+        assertSize(2, spreads);
+        assertEquals("...a", spreads.get(0).getText());
+        assertEquals("...b", spreads.get(1).getText());
+
+        List<RPsiVariantDeclaration> declarations = ORUtil.findImmediateChildrenOfClass(e.getBinding(), RPsiVariantDeclaration.class);
+        assertSize(1, declarations);
+        assertEquals("Extra", declarations.get(0).getVariant().getText());
+    }
+
+    @Test
+    public void test_variant_type_spread_followed_by_let() {
+        var file = parseCode("type c = | ...a | ...b\nlet x = 1");
+        assertNoParserError(file);
+
+        RPsiType t = ORUtil.findImmediateFirstChildOfClass(file, RPsiType.class);
+        RPsiLet l = ORUtil.findImmediateFirstChildOfClass(file, RPsiLet.class);
+        assertNotNull(t);
+        assertNotNull(l);
+        assertEquals("c", t.getName());
+        assertEquals("x", l.getName());
+    }
 }

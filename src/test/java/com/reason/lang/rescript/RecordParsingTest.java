@@ -225,4 +225,140 @@ public class RecordParsingTest extends ResParsingTestCase {
         assertSize(1, PsiTreeUtil.findChildrenOfType(e, RPsiTernary.class));
         assertNotNull(ORUtil.findImmediateFirstChildOfClass(fields.get(1).getValue(), RPsiTernary.class));
     }
+
+    @Test
+    public void test_multiple_spreads_value() {
+        RPsiLet e = firstOfType(parseCode("let r = { ...a, ...b }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        assertEmpty(record.getFields());
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(2, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+        assertEquals("...b", mixins.get(1).getText());
+    }
+
+    @Test
+    public void test_trailing_spread_value() {
+        RPsiLet e = firstOfType(parseCode("let r = { x: 1, ...a }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+        assertEquals("1", fields.get(0).getValue().getText());
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(1, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+    }
+
+    @Test
+    public void test_leading_and_trailing_spread_value() {
+        RPsiLet e = firstOfType(parseCode("let r = { ...a, x: 1, ...b }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+        assertEquals("1", fields.get(0).getValue().getText());
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(2, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+        assertEquals("...b", mixins.get(1).getText());
+    }
+
+    @Test
+    public void test_record_type_spreads() {
+        RPsiType e = first(typeExpressions(parseCode("type t = { ...a, x: int, ...b }")));
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+        assertEquals("int", fields.get(0).getSignature().asText(getLangProps()));
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(2, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+        assertEquals("...b", mixins.get(1).getText());
+    }
+
+    @Test
+    public void test_record_type_trailing_spread() {
+        RPsiType e = first(typeExpressions(parseCode("type t = { x: int, ...a }")));
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+        assertEquals("int", fields.get(0).getSignature().asText(getLangProps()));
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(1, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+    }
+
+    @Test
+    public void test_record_type_parameterized_spread() {
+        RPsiType e = first(typeExpressions(parseCode("type t = { ...M.a<int>, x: int, ...N.b }")));
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+        assertEquals("int", fields.get(0).getSignature().asText(getLangProps()));
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(2, mixins);
+        assertEquals("...M.a<int>", mixins.get(0).getText());
+        assertEquals("...N.b", mixins.get(1).getText());
+    }
+
+    @Test
+    public void test_local_open_record_spread() {
+        RPsiLet e = firstOfType(parseCode("let r = M.{ ...a, ...b, x: 1 }"), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiRecord record = PsiTreeUtil.findChildOfType(e, RPsiRecord.class);
+        assertNotNull(record);
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+        assertEquals("1", fields.get(0).getValue().getText());
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(2, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+        assertEquals("...b", mixins.get(1).getText());
+    }
+
+    @Test
+    public void test_multiline_record_spreads() {
+        RPsiLet e = firstOfType(parseCode("""
+                let r = {
+                  ...a,
+                  x: 1,
+                  ...b,
+                }
+                """), RPsiLet.class);
+        assertNoParserError(e);
+
+        RPsiRecord record = (RPsiRecord) e.getBinding().getFirstChild();
+        List<RPsiRecordField> fields = record.getFields();
+        assertSize(1, fields);
+        assertEquals("x", fields.get(0).getName());
+
+        List<RPsiMixinField> mixins = ORUtil.findImmediateChildrenOfClass(record, RPsiMixinField.class);
+        assertSize(2, mixins);
+        assertEquals("...a", mixins.get(0).getText());
+        assertEquals("...b", mixins.get(1).getText());
+    }
 }

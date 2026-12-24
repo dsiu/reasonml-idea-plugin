@@ -54,6 +54,7 @@ public class ResParser extends CommonPsiParser {
                     boolean previousOperator = previousType == myTypes.ARROW
                             || previousType == myTypes.RIGHT_ARROW
                             || previousType == myTypes.COLON
+                            || previousType == myTypes.COLON_GT
                             || previousType == myTypes.COMMA
                             || previousType == myTypes.EQ
                             || previousType == myTypes.LPAREN
@@ -67,6 +68,7 @@ public class ResParser extends CommonPsiParser {
                         boolean nextOperator = nextType == myTypes.QUESTION_MARK
                                 || nextType == myTypes.RIGHT_ARROW // first pipe
                                 || nextType == myTypes.COLON // ternary
+                                || nextType == myTypes.COLON_GT // subtype coercion
                                 || nextType == myTypes.PIPE // variant
                                 || nextType == myTypes.WITH // type constraint
                                 || nextType == myTypes.AND // recursive declaration
@@ -123,6 +125,8 @@ public class ResParser extends CommonPsiParser {
                     parseEq();
                 } else if (tokenType == myTypes.COLON_EQ) {
                     parseColonEq();
+                } else if (tokenType == myTypes.COLON_GT) {
+                    parseColonGt();
                 } else if (tokenType == myTypes.SOME) {
                     parseSome();
                 } else if (tokenType == myTypes.NONE) {
@@ -445,6 +449,9 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void parseIf() {
+            if (isCurrent(myTypes.C_MIXIN_FIELD) && isParent(myTypes.C_PATTERN_MATCH_EXPR)) {
+                popEndUntil(myTypes.C_MIXIN_FIELD).popEnd();
+            }
             if (isCurrent(myTypes.C_PATTERN_MATCH_EXPR)) {
                 // switch x { | X |>if<| ...
                 mark(myTypes.C_GUARD).advance()
@@ -462,10 +469,25 @@ public class ResParser extends CommonPsiParser {
         }
 
         private void parseDotDotDot() {
-            if (previousElementType(1) == myTypes.LBRACE) { // Mixin
-                // ... { |>...<| x ...
-                updateComposite(myTypes.C_RECORD_EXPR)
+            if (isCurrent(myTypes.C_RECORD_EXPR)) {
+                // { ...a, |>...<| b } or { x: 1, |>...<| a } or type t = { ...a, x: int, |>...<| b }
+                popIfHold().mark(myTypes.C_MIXIN_FIELD);
+            } else if (isCurrent(myTypes.C_SCOPED_EXPR) && isCurrentScope(myTypes.LBRACE)) {
+                // { |>...<| x ... }
+                popIfHold().updateComposite(myTypes.C_RECORD_EXPR)
                         .mark(myTypes.C_MIXIN_FIELD);
+            } else if (isCurrent(myTypes.C_ARRAY)) {
+                // [ |>...<| a, 1, |>...<| b ]
+                popIfHold().mark(myTypes.C_MIXIN_FIELD);
+            } else if (isCurrent(myTypes.C_VARIANT_DECLARATION)) {
+                // type c = | |>...<| a | |>...<| b
+                popIfHold().updateComposite(myTypes.C_MIXIN_FIELD);
+            } else if (isCurrent(myTypes.C_TYPE_BINDING)) {
+                // type c = |>...<| a | ...b
+                popIfHold().mark(myTypes.C_MIXIN_FIELD);
+            } else if (isCurrent(myTypes.C_PATTERN_MATCH_EXPR)) {
+                // switch x { | |>...<| a => ... }
+                popIfHold().mark(myTypes.C_MIXIN_FIELD);
             }
         }
 
@@ -607,6 +629,9 @@ public class ResParser extends CommonPsiParser {
                     popEndUntilScope();
                 } else if (isFound(myTypes.C_RECORD_FIELD) || isFound(myTypes.C_MIXIN_FIELD) || isFound(myTypes.C_OBJECT_FIELD)) {
                     popEndUntilFoundIndex().popEnd();
+                    if (isCurrent(myTypes.C_ARRAY)) {
+                        advance().markHolder(myTypes.H_COLLECTION_ITEM);
+                    }
                 } else {
                     popEndUntilFoundIndex();
                     advanceSkipEOL();
@@ -638,6 +663,11 @@ public class ResParser extends CommonPsiParser {
             } else if (strictlyIn(myTypes.C_VARIANT_DECLARATION)) {
                 // type t = | X |>|<| Y ...
                 popEndUntil(myTypes.C_VARIANT_DECLARATION).popEnd()
+                        .advance()
+                        .mark(myTypes.C_VARIANT_DECLARATION);
+            } else if (strictlyIn(myTypes.C_MIXIN_FIELD) && isAtIndex(getIndex() + 1, myTypes.C_TYPE_BINDING)) {
+                // type t = | ...a |>|<| ...b | Extra
+                popEndUntil(myTypes.C_MIXIN_FIELD).popEnd()
                         .advance()
                         .mark(myTypes.C_VARIANT_DECLARATION);
             }
@@ -763,7 +793,7 @@ public class ResParser extends CommonPsiParser {
                     }
                 } else if (isFound(myTypes.C_RECORD_FIELD) || isFound(myTypes.C_OBJECT_FIELD)) {
                     advance();
-                    if (in(myTypes.C_TYPE_BINDING)) {
+                    if (in(myTypes.C_TYPE_BINDING) || (in(myTypes.C_SIG_EXPR) && !in(myTypes.C_FUNCTION_EXPR))) {
                         mark(myTypes.C_SIG_EXPR)
                                 .mark(myTypes.C_SIG_ITEM);
                     } else {
@@ -1042,7 +1072,7 @@ public class ResParser extends CommonPsiParser {
                 // Xxx.|>{<| ... }
                 mark(myTypes.C_LOCAL_OPEN);
                 IElementType nextElementType = lookAhead(1);
-                if (nextElementType == myTypes.LIDENT) {
+                if (nextElementType == myTypes.LIDENT || nextElementType == myTypes.DOTDOTDOT) {
                     markScope(myTypes.C_RECORD_EXPR, myTypes.LBRACE);
                 } else {
                     markScope(myTypes.C_JS_OBJECT, myTypes.LBRACE);
@@ -1094,6 +1124,9 @@ public class ResParser extends CommonPsiParser {
                     if (hasDot) {
                         advance();
                     }
+                } else if (in(myTypes.C_SIG_EXPR) && !in(myTypes.C_FUNCTION_EXPR)) {
+                    popIfHold();
+                    markScope(myTypes.C_RECORD_EXPR, myTypes.LBRACE);
                 } else {
                     popIfHold();
                     markScope(myTypes.C_SCOPED_EXPR, myTypes.LBRACE);
@@ -1288,7 +1321,7 @@ public class ResParser extends CommonPsiParser {
                             popEnd();
                             if (isCurrent(myTypes.C_LET_BINDING) && !currentHasScope()) {
                                 IElementType nextValidToken = nextTokenType == myTypes.EOL ? lookAheadSkipEOL() : nextTokenType;
-                                if (nextValidToken != myTypes.QUESTION_MARK && nextValidToken != myTypes.RIGHT_ARROW) {
+                                if (nextValidToken != myTypes.QUESTION_MARK && nextValidToken != myTypes.RIGHT_ARROW && nextValidToken != myTypes.COLON_GT) {
                                     // let _ = fn(|>)<|
                                     popEndUntil(myTypes.C_LET_DECLARATION).popEnd();
                                 } else if (nextTokenType == myTypes.EOL) {
@@ -1379,6 +1412,10 @@ public class ResParser extends CommonPsiParser {
                     advance().mark(myTypes.C_TYPE_BINDING);
                 }
             }
+        }
+
+        private void parseColonGt() {
+            advance().mark(myTypes.C_SIG_EXPR).mark(myTypes.C_SIG_ITEM);
         }
 
         private void parseUIdent() {
