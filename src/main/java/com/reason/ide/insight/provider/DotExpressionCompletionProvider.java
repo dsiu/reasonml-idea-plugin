@@ -45,12 +45,10 @@ public class DotExpressionCompletionProvider {
             LOG.debug(" -> resolved to", resolvedElement);
 
             Collection<PsiNamedElement> expressions = new ArrayList<>();
-            if (resolvedElement instanceof RPsiInnerModule) {
-                addInnerModuleExpressions((RPsiInnerModule) resolvedElement, expressions, searchScope);
-            } else if (resolvedElement instanceof RPsiFunctor) {
+            if (resolvedElement instanceof RPsiFunctor) {
                 addFunctorExpressions((RPsiFunctor) resolvedElement, expressions, searchScope);
-            } else if (resolvedElement instanceof FileBase) {
-                addFileExpressions((FileBase) resolvedElement, expressions, searchScope);
+            } else {
+                addModuleExpressions(resolvedElement, expressions, searchScope);
             }
 
             if (expressions.isEmpty()) {
@@ -106,28 +104,35 @@ public class DotExpressionCompletionProvider {
     }
 
     private static void addModuleExpressions(@Nullable PsiElement resolvedElement, @NotNull Collection<PsiNamedElement> expressions, @NotNull GlobalSearchScope scope) {
+        addModuleExpressions(resolvedElement, expressions, scope, new HashSet<>());
+    }
+
+    private static void addModuleExpressions(@Nullable PsiElement resolvedElement, @NotNull Collection<PsiNamedElement> expressions, @NotNull GlobalSearchScope scope, @NotNull Set<PsiElement> visited) {
+        if (resolvedElement == null || !visited.add(resolvedElement)) {
+            return;
+        }
         if (resolvedElement instanceof RPsiInnerModule) {
-            addInnerModuleExpressions((RPsiInnerModule) resolvedElement, expressions, scope);
+            addInnerModuleExpressions((RPsiInnerModule) resolvedElement, expressions, scope, visited);
         } else if (resolvedElement instanceof FileBase) {
-            addFileExpressions((FileBase) resolvedElement, expressions, scope);
+            addFileExpressions((FileBase) resolvedElement, expressions, scope, visited);
         } else if (resolvedElement instanceof RPsiFunctor) {
             RPsiFunctorResult returnType = ((RPsiFunctor) resolvedElement).getReturnType();
             if (returnType == null) {
-                addChildren(((RPsiFunctor) resolvedElement).getBody(), expressions);
+                addChildren(((RPsiFunctor) resolvedElement).getBody(), expressions, visited);
             } else {
                 RPsiUpperSymbol referenceIdentifier = returnType.getModuleType();
                 PsiElement resolvedResult = referenceIdentifier == null ? null : referenceIdentifier.getReference().resolveInterface();
                 if (resolvedResult != null) {
-                    addModuleExpressions(resolvedResult, expressions, scope);
+                    addModuleExpressions(resolvedResult, expressions, scope, visited);
                 }
             }
         }
     }
 
-    private static void addInnerModuleExpressions(@NotNull RPsiInnerModule module, @NotNull Collection<PsiNamedElement> expressions, @NotNull GlobalSearchScope scope) {
+    private static void addInnerModuleExpressions(@NotNull RPsiInnerModule module, @NotNull Collection<PsiNamedElement> expressions, @NotNull GlobalSearchScope scope, @NotNull Set<PsiElement> visited) {
         PsiElement signature = module.getModuleSignature();
         PsiElement body = signature != null ? signature : module.getBody();
-        addChildren(body, expressions);
+        addChildren(body, expressions, visited);
 
         Project project = module.getProject();
         Collection<String> alternateQNames = ORModuleResolutionPsiGist.getData(module.getContainingFile()).getValues(module);
@@ -135,23 +140,23 @@ public class DotExpressionCompletionProvider {
             if (alternateQName.contains(".")) {
                 for (RPsiModule alternateModule : ModuleFqnIndex.getElements(alternateQName, project, scope)) {
                     if (alternateModule != module) {
-                        addModuleExpressions(alternateModule, expressions, scope);
+                        addModuleExpressions(alternateModule, expressions, scope, visited);
                     }
                 }
             } else {
                 for (VirtualFile topModule : FileModuleIndex.getContainingFiles(alternateQName, scope)) {
                     PsiFile file = PsiManagerEx.getInstanceEx(project).findFile(topModule);
-                    addModuleExpressions(file, expressions, scope);
+                    addModuleExpressions(file, expressions, scope, visited);
                 }
             }
         }
     }
 
-    private static void addFileExpressions(@NotNull FileBase file, @NotNull Collection<PsiNamedElement> expressions, @NotNull GlobalSearchScope scope) {
+    private static void addFileExpressions(@NotNull FileBase file, @NotNull Collection<PsiNamedElement> expressions, @NotNull GlobalSearchScope scope, @NotNull Set<PsiElement> visited) {
         Collection<String> alternativeQNames = ORModuleResolutionPsiGist.getData(file).getValues(file);
         for (String alternativeQName : alternativeQNames) {
             for (RPsiModule module : ModuleFqnIndex.getElements(alternativeQName, file.getProject(), scope)) {
-                addModuleExpressions(module, expressions, scope);
+                addModuleExpressions(module, expressions, scope, visited);
             }
         }
 
@@ -181,13 +186,13 @@ public class DotExpressionCompletionProvider {
         if (returnType == null) {
             PsiElement functorBody = functor.getBody();
             if (functorBody != null) {
-                addChildren(functorBody, expressions);
+                addChildren(functorBody, expressions, new HashSet<>());
             }
         } else {
             RPsiUpperSymbol moduleType = returnType.getModuleType();
             PsiElement resolvedReturnType = moduleType != null ? moduleType.getReference().resolveInterface() : null;
             if (resolvedReturnType instanceof RPsiInnerModule resolvedReturnModuleType) {
-                addInnerModuleExpressions(resolvedReturnModuleType, expressions, scope);
+                addModuleExpressions(resolvedReturnModuleType, expressions, scope);
             }
         }
     }
@@ -221,7 +226,10 @@ public class DotExpressionCompletionProvider {
         }
     }
 
-    private static void addChildren(@Nullable PsiElement body, @NotNull Collection<PsiNamedElement> expressions) {
+    private static void addChildren(@Nullable PsiElement body, @NotNull Collection<PsiNamedElement> expressions, @NotNull Set<PsiElement> visited) {
+        if (body == null || !visited.add(body)) {
+            return;
+        }
         List<RPsiInclude> includes = PsiTreeUtil.getStubChildrenOfTypeAsList(body, RPsiInclude.class);
         for (RPsiInclude include : includes) {
             RPsiUpperSymbol moduleSymbol = ORUtil.findImmediateLastChildOfClass(include, RPsiUpperSymbol.class);
@@ -232,7 +240,7 @@ public class DotExpressionCompletionProvider {
                 if (resolvedBody == null) {
                     resolvedBody = resolvedModule.getBody();
                 }
-                addChildren(resolvedBody, expressions);
+                addChildren(resolvedBody, expressions, visited);
             }
         }
 

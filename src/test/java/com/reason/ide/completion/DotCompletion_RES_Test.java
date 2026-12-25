@@ -279,4 +279,26 @@ public class DotCompletion_RES_Test extends ORBasePlatformTestCase {
         assertSize(1, elements);
         assertContainsElements(elements, "x");
     }
+
+    @Test
+    public void test_include_cycle_no_stack_overflow() {
+        configureCode("A.res", """
+                module M = {
+                  include B.N
+                  let fromM = 1
+                }
+                """);
+        configureCode("B.res", """
+                module N = {
+                  include A.M
+                  let fromN = 2
+                }
+                """);
+        configureCode("C.res", "A.M.<caret>");
+
+        myFixture.complete(CompletionType.BASIC, 1);
+        List<String> elements = myFixture.getLookupElementStrings();
+
+        assertContainsElements(elements, "fromM", "fromN");
+    }
 }

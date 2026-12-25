@@ -208,6 +208,37 @@ public class FreeCompletion_RES_Test extends ORBasePlatformTestCase {
         assertSize(5, strings);
     }
 
+    @Test
+    public void test_include_cycle_no_stack_overflow() {
+        configureCode("A.res", """
+                include B
+                let fromA = 1
+                """);
+        configureCode("B.res", """
+                include A
+                let fromB = 2
+                """);
+        configureCode("C.res", """
+                include A
+                module Infix = {
+                  include Ext.AltInfix(A<caret>.Alt)
+                }
+                """);
+
+        // Exact cursor position inside functor call argument with cyclic top-level includes must not StackOverflow
+        myFixture.complete(CompletionType.BASIC, 1);
+
+        configureCode("D.res", """
+                include A
+                let x = <caret>
+                """);
+
+        myFixture.complete(CompletionType.BASIC, 1);
+        List<String> strings = myFixture.getLookupElementStrings();
+
+        assertContainsElements(strings, "fromA", "fromB");
+    }
+
     private List<String> getLookupStrings() {
         List<String> elements = new ArrayList<>(myFixture.getLookupElementStrings());
         elements.removeAll(List.of(ResKeywordCompletionContributor.KEYWORDS));

@@ -63,6 +63,8 @@ public class FreeExpressionCompletionProvider {
             }
         }
 
+        Set<RPsiModule> visitedModules = new HashSet<>();
+
         // Add expressions from opened dependencies in config
         VirtualFile virtualFile = getVirtualFile(containingFile);
         BsConfig config = project.getService(ORCompilerConfigManager.class).getNearestConfig(virtualFile);
@@ -70,7 +72,7 @@ public class FreeExpressionCompletionProvider {
             for (String dependency : config.getOpenedDeps()) {
                 RPsiModule topModule = FileModuleIndexService.getInstance().getTopModule(dependency, project, searchScope);
                 if (topModule != null) {
-                    addModuleExpressions(topModule, languageProperties, searchScope, resultSet);
+                    addModuleExpressions(topModule, languageProperties, searchScope, resultSet, visitedModules);
                 }
             }
         }
@@ -78,7 +80,7 @@ public class FreeExpressionCompletionProvider {
         // Pervasives is always included
         RPsiModule pervasives = FileModuleIndexService.getInstance().getTopModule("Pervasives", project, searchScope);
         if (pervasives != null) {
-            addModuleExpressions(pervasives, languageProperties, searchScope, resultSet);
+            addModuleExpressions(pervasives, languageProperties, searchScope, resultSet, visitedModules);
         }
 
         if (parent instanceof RPsiRecordField recordField) {
@@ -140,14 +142,14 @@ public class FreeExpressionCompletionProvider {
                     ORPsiUpperSymbolReference reference = moduleSymbol != null ? moduleSymbol.getReference() : null;
                     PsiElement resolved = reference != null ? reference.resolveInterface() : null;
                     if (resolved instanceof RPsiModule resolvedModule) {
-                        addModuleExpressions(resolvedModule, languageProperties, searchScope, resultSet);
+                        addModuleExpressions(resolvedModule, languageProperties, searchScope, resultSet, visitedModules);
                     }
                 } else if (item instanceof RPsiInclude includeItem) {
                     RPsiUpperSymbol moduleSymbol = ORUtil.findImmediateLastChildOfClass(includeItem, RPsiUpperSymbol.class);
                     ORPsiUpperSymbolReference reference = moduleSymbol != null ? moduleSymbol.getReference() : null;
                     PsiElement resolved = reference != null ? reference.resolveInterface() : null;
                     if (resolved instanceof RPsiModule resolvedModule) {
-                        addModuleExpressions(resolvedModule, languageProperties, searchScope, resultSet);
+                        addModuleExpressions(resolvedModule, languageProperties, searchScope, resultSet, visitedModules);
                     }
                 }
 
@@ -200,7 +202,10 @@ public class FreeExpressionCompletionProvider {
         }
     }
 
-    private static void addModuleExpressions(@NotNull RPsiModule rootModule, @Nullable ORLanguageProperties language, @NotNull GlobalSearchScope searchScope, @NotNull CompletionResultSet resultSet) {
+    private static void addModuleExpressions(@NotNull RPsiModule rootModule, @Nullable ORLanguageProperties language, @NotNull GlobalSearchScope searchScope, @NotNull CompletionResultSet resultSet, @NotNull Set<RPsiModule> visited) {
+        if (!visited.add(rootModule)) {
+            return;
+        }
         Project project = rootModule.getProject();
 
         // alternate names (include inside module)
@@ -214,7 +219,7 @@ public class FreeExpressionCompletionProvider {
             }
 
             for (RPsiModule alternateModule : alternateModules) {
-                addModuleExpressions(alternateModule, language, searchScope, resultSet);
+                addModuleExpressions(alternateModule, language, searchScope, resultSet, visited);
             }
         }
 
