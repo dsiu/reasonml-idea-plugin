@@ -54,6 +54,10 @@ public class ResErrorAnnotator {
         COMPILER_ARGS_CACHE.clear();
     }
 
+    public static void invalidateCompilerArgsCacheUnder(@NotNull String rootPath) {
+        COMPILER_ARGS_CACHE.keySet().removeIf(key -> FileUtil.isAncestor(rootPath, key.contentRootPath(), false));
+    }
+
     public static @Nullable ORErrorAnnotator.InitialInfo<ResResolvedCompiler> collectInformation(@NotNull ResResolvedCompiler compiler, @NotNull Editor editor, @NotNull PsiFile psiFile) {
         VirtualFile contentRoot = compiler.getContentRoot();
         VirtualFile libRoot = contentRoot != null ? contentRoot.findFileByRelativePath("lib/bs") : null;

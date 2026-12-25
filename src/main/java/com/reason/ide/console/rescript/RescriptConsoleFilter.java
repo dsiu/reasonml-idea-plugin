@@ -1,13 +1,16 @@
 package com.reason.ide.console.rescript;
 
 import com.intellij.execution.filters.*;
+import com.intellij.openapi.application.*;
 import com.intellij.openapi.project.*;
+import com.intellij.openapi.util.*;
 import com.intellij.openapi.vfs.*;
 import com.reason.comp.rescript.*;
 import com.reason.ide.console.*;
 import org.jetbrains.annotations.*;
 
 import java.io.*;
+import java.util.*;
 import java.util.regex.*;
 
 import static com.reason.comp.CompilerOutputAnalyzer.*;
@@ -83,22 +86,32 @@ public class RescriptConsoleFilter extends ORConsoleFilter {
         }
 
         ResCompiler compiler = myProject.getService(ResCompiler.class);
-        VirtualFile activeConfigDir = compiler != null ? compiler.getActiveConfigDir() : null;
-        if (activeConfigDir != null && activeConfigDir.isValid()) {
-            sourceFile = activeConfigDir.findFileByRelativePath(relativePath);
-            if (sourceFile != null) {
-                return sourceFile;
+        if (compiler != null) {
+            VirtualFile activeConfigDir = compiler.getActiveConfigDir();
+            if (activeConfigDir != null && activeConfigDir.isValid()) {
+                sourceFile = activeConfigDir.findFileByRelativePath(relativePath);
+                if (sourceFile != null) {
+                    return sourceFile;
+                }
             }
-        }
-
-        if (!DumbService.isDumb(myProject)) {
-            for (VirtualFile configFile : ResPlatform.findConfigFiles(myProject)) {
-                VirtualFile configDir = configFile.getParent();
+            for (VirtualFile configDir : compiler.getActiveConfigDirs()) {
                 if (configDir != null && configDir.isValid()) {
                     sourceFile = configDir.findFileByRelativePath(relativePath);
                     if (sourceFile != null) {
                         return sourceFile;
                     }
+                }
+            }
+        }
+
+        List<VirtualFile> configFiles = ApplicationManager.getApplication().runReadAction(
+                (Computable<List<VirtualFile>>) () -> DumbService.isDumb(myProject) ? Collections.emptyList() : ResPlatform.findConfigFiles(myProject));
+        for (VirtualFile configFile : configFiles) {
+            VirtualFile configDir = configFile.getParent();
+            if (configDir != null && configDir.isValid()) {
+                sourceFile = configDir.findFileByRelativePath(relativePath);
+                if (sourceFile != null) {
+                    return sourceFile;
                 }
             }
         }
