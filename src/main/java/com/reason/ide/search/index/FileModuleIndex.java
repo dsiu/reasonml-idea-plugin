@@ -19,7 +19,7 @@ import java.io.*;
 import java.util.*;
 
 public class FileModuleIndex extends FileBasedIndexExtension<String, FileModuleData> {
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final ID<String, FileModuleData> INDEX_ID = ID.create("reason.module.fileIndex");
     private static final DataExternalizer<FileModuleData> EXTERNALIZER = new FileModuleDataExternalizer();
     private static final Log LOG = Log.create("index.file");

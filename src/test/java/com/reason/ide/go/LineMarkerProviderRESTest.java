@@ -3,8 +3,13 @@ package com.reason.ide.go;
 import com.intellij.codeInsight.daemon.*;
 import com.intellij.codeInsight.daemon.impl.*;
 import com.intellij.navigation.*;
+import com.intellij.psi.impl.source.*;
+import com.intellij.psi.search.*;
+import com.intellij.psi.stubs.*;
+import com.intellij.psi.util.*;
 import com.reason.ide.*;
 import com.reason.ide.files.*;
+import com.reason.ide.search.index.*;
 import com.reason.lang.core.psi.*;
 import org.junit.*;
 
@@ -460,5 +465,86 @@ public class LineMarkerProviderRESTest extends ORBasePlatformTestCase {
         LineMarkerInfo<?> m1 = lineMarkers.get(1);
         assertEquals("Declare let/val", m1.getLineMarkerTooltip());
         assertEquals(ORIcons.IMPLEMENTING, m1.getIcon());
+    }
+
+    @Test
+    public void test_stub_consistency_nested_modules_and_lets() {
+        FileBase f = (FileBase) myFixture.addFileToProject("Demo.res", """
+                @@warning("-26-32-44-27")
+                open Graphology
+
+                let log = Console.log
+
+                let _ = {
+                  module G = Graph.MakeGraph({
+                    type node = string
+                    type edge = string
+                  })
+
+                  let positions = G.Layout.CirclePack.circlePack(
+                    g,
+                    ~options={hierarchyAttributes: ["degree", "community"]},
+                  )
+                }
+
+                let _ = {
+                  "generators"->log
+                  module G = Graph.MakeGraph({
+                    type node = string
+                    type edge = string
+                  })
+
+                  module GEXF = {
+                    let writeToFile = (g, filename) => {
+                      let gexfStrWithOptions = g->G.GEXF.write(
+                        ~options={
+                          version: "1.3",
+                          formatNode: (key, _attributes) => {
+                            {
+                              "label": key,
+                              "attributes": {
+                                "name": key,
+                              },
+                            }
+                          },
+                        },
+                      )
+                      gexfStrWithOptions->log
+                    }
+                  }
+
+                  let g = G.makeGraph()
+                  g->GEXF.writeToFile("out.gexf")
+                }
+                """);
+
+        ObjectStubTree<?> indexedStub =
+                StubTreeLoader.getInstance().readOrBuild(getProject(), f.getVirtualFile(), null);
+        assertNotNull("Expected indexed stub tree", indexedStub);
+
+        StubTree psiStub = ((PsiFileImpl) f).calcStubTree();
+        List<?> indexedList = indexedStub.getPlainList();
+        List<?> psiList = psiStub.getPlainList();
+        assertEquals("Stub tree sizes must match between index and PSI", indexedList.size(), psiList.size());
+        for (int i = 0; i < indexedList.size(); i++) {
+            assertEquals("Stub element class mismatch at index " + i, indexedList.get(i).getClass(), psiList.get(i).getClass());
+        }
+
+        doHighlight(f);
+
+        RPsiInnerModule gexf = PsiTreeUtil.findChildrenOfType(f, RPsiInnerModule.class).stream()
+                .filter(m -> "GEXF".equals(m.getModuleName()))
+                .findFirst()
+                .orElse(null);
+        assertNotNull("Expected GEXF inner module in PSI", gexf);
+        String gexfFqn = gexf.getQualifiedName();
+        assertNotNull(gexfFqn);
+
+        Collection<RPsiModule> modules = ModuleFqnIndex.getElements(gexfFqn, getProject(), GlobalSearchScope.allScope(getProject()));
+        assertFalse("Expected " + gexfFqn + " in ModuleFqnIndex", modules.isEmpty());
+        for (RPsiModule m : modules) {
+            assertInstanceOf(m, RPsiInnerModule.class);
+            assertEquals("GEXF", m.getModuleName());
+        }
     }
 }
