@@ -416,20 +416,42 @@ class RescriptV12UiSmokeTest {
     interface FileRef {
     }
 
+    private static Path resolveProtoNodeModules() {
+        String protoDirStr = System.getProperty("rescript.v12.proto.dir");
+        if (protoDirStr == null || protoDirStr.isBlank()) {
+            protoDirStr = System.getenv("RESCRIPT_V12_PROTO");
+        }
+        if (protoDirStr != null && !protoDirStr.isBlank()) {
+            Path nm = Path.of(protoDirStr).resolve("node_modules");
+            if (Files.isDirectory(nm)) {
+                return nm;
+            }
+        }
+        String binDirStr = System.getProperty("rescript.v12.bin.dir");
+        if (binDirStr == null || binDirStr.isBlank()) {
+            binDirStr = System.getenv("RESCRIPT_V12_BIN");
+        }
+        if (binDirStr != null && !binDirStr.isBlank()) {
+            Path binDir = Path.of(binDirStr).toAbsolutePath();
+            Path pkgDir = binDir.getParent();
+            Path scopeDir = pkgDir != null ? pkgDir.getParent() : null;
+            Path nm = scopeDir != null ? scopeDir.getParent() : null;
+            if (nm != null && "node_modules".equals(nm.getFileName().toString()) && Files.isDirectory(nm)) {
+                return nm;
+            }
+        }
+        return null;
+    }
+
     private static Path prepareRescriptV12Project(Path projectDir) throws IOException {
         deleteRecursivelyIfExists(projectDir);
         Path srcDir = projectDir.resolve("src");
         Files.createDirectories(srcDir);
 
-        String protoDirStr = System.getProperty("rescript.v12.proto.dir");
-        if (protoDirStr == null || protoDirStr.isBlank()) {
-            protoDirStr = System.getenv("RESCRIPT_V12_PROTO");
-        }
+        Path protoNodeModules = resolveProtoNodeModules();
         Assumptions.assumeTrue(
-                protoDirStr != null && !protoDirStr.isBlank(),
-                "Set RESCRIPT_V12_PROTO or -Drescript.v12.proto.dir to a local ReScript v12 project directory");
-        Path protoDir = Path.of(protoDirStr);
-        Path protoNodeModules = protoDir.resolve("node_modules");
+                protoNodeModules != null,
+                "Set RESCRIPT_V12_BIN, RESCRIPT_V12_PROTO, or -Drescript.v12.proto.dir to a local ReScript v12 installation");
         assertTrue(Files.isDirectory(protoNodeModules),
                 "Expected real rescript@12.3.1 node_modules at: " + protoNodeModules);
 

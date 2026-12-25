@@ -5,6 +5,7 @@ import com.intellij.codeInsight.daemon.impl.*;
 import com.intellij.execution.filters.*;
 import com.intellij.execution.process.*;
 import com.intellij.lang.annotation.*;
+import com.intellij.lang.javascript.library.*;
 import com.intellij.openapi.command.*;
 import com.intellij.openapi.editor.*;
 import com.intellij.openapi.fileEditor.*;
@@ -13,6 +14,8 @@ import com.intellij.openapi.vfs.newvfs.impl.*;
 import com.intellij.psi.*;
 import com.intellij.psi.util.*;
 import com.intellij.testFramework.*;
+import com.intellij.util.indexing.*;
+import com.intellij.webcore.libraries.*;
 import com.reason.comp.*;
 import com.reason.comp.bs.*;
 import com.reason.comp.rescript.*;
@@ -21,6 +24,9 @@ import com.reason.ide.console.*;
 import com.reason.ide.console.rescript.*;
 import com.reason.ide.format.*;
 import com.reason.ide.js.*;
+import com.reason.ide.search.index.*;
+import kotlin.*;
+import kotlin.coroutines.*;
 import org.jetbrains.annotations.*;
 import org.junit.*;
 
@@ -31,6 +37,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
+import java.util.stream.*;
 
 /**
  * Headless real-IntelliJ end-to-end integration test covering PR-1 through PR-10
@@ -45,30 +52,51 @@ public class RescriptV12EndToEndIdeTest extends ORBasePlatformTestCase {
     }
 
     private static @Nullable Path resolveRealRescriptProtoDir() {
-        String envPath = System.getProperty("rescript.v12.proto.dir");
-        if (envPath == null || envPath.isBlank()) {
-            envPath = System.getenv("RESCRIPT_V12_PROTO");
-        }
-        if (envPath == null || envPath.isBlank()) {
-            return null;
-        }
-        Path candidate = Paths.get(envPath);
         String platformPkg = ORPlatform.getRescriptPlatformPackage();
         if (platformPkg == null) {
             return null;
         }
-        Path rescriptExe = candidate.resolve("node_modules").resolve(platformPkg).resolve("bin").resolve("rescript.exe");
-        return Files.isRegularFile(rescriptExe) ? candidate : null;
+        String envPath = System.getProperty("rescript.v12.proto.dir");
+        if (envPath == null || envPath.isBlank()) {
+            envPath = System.getenv("RESCRIPT_V12_PROTO");
+        }
+        if (envPath != null && !envPath.isBlank()) {
+            Path candidate = Paths.get(envPath);
+            Path rescriptExe = candidate.resolve("node_modules").resolve(platformPkg).resolve("bin").resolve("rescript.exe");
+            if (Files.isRegularFile(rescriptExe)) {
+                return candidate;
+            }
+        }
+        String binPath = System.getProperty("rescript.v12.bin.dir");
+        if (binPath == null || binPath.isBlank()) {
+            binPath = System.getenv("RESCRIPT_V12_BIN");
+        }
+        if (binPath != null && !binPath.isBlank()) {
+            Path binDir = Paths.get(binPath).toAbsolutePath();
+            Path pkgDir = binDir.getParent();
+            Path scopeDir = pkgDir != null ? pkgDir.getParent() : null;
+            Path nodeModules = scopeDir != null ? scopeDir.getParent() : null;
+            Path protoDir = nodeModules != null ? nodeModules.getParent() : null;
+            if (protoDir != null && Files.isRegularFile(protoDir.resolve("node_modules").resolve(platformPkg).resolve("bin").resolve("rescript.exe"))) {
+                return protoDir;
+            }
+        }
+        return null;
     }
 
     private static void safeDeleteTempProject(@NotNull Path tempDir) {
-        try {
-            // Unlink symlinked node_modules BEFORE deleting tempDir so the shared proto node_modules is untouched
-            Files.deleteIfExists(tempDir.resolve("node_modules"));
-        } catch (IOException ignored) {
-            // Best-effort cleanup
+        if (!Files.exists(tempDir)) {
+            return;
         }
-        com.intellij.openapi.util.io.FileUtil.delete(tempDir.toFile());
+        try (Stream<Path> stream = Files.walk(tempDir)) {
+            stream.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                }
+            });
+        } catch (IOException ignored) {
+        }
     }
 
     private static void assertNoHighlightErrors(@NotNull List<HighlightInfo> highlights) {
@@ -792,6 +820,348 @@ public class RescriptV12EndToEndIdeTest extends ORBasePlatformTestCase {
             }
             safeDeleteTempProject(tempDir);
         }
+    }
+
+    @Test
+    public void test_monorepo_v12_clean_build_cross_package_diagnostics_and_indexing() throws Exception {
+        Path protoDir = resolveRealRescriptProtoDir();
+        Assume.assumeTrue("Skipping external-binary test: rescript@12.3.1 not found", protoDir != null);
+
+        String platformPkg = ORPlatform.getRescriptPlatformPackage();
+        assertNotNull(platformPkg);
+
+        Path protoNodeModules = protoDir.toRealPath().resolve("node_modules");
+        Path platformSrc = protoNodeModules.resolve(platformPkg);
+        Path runtimeSrc = protoNodeModules.resolve("@rescript/runtime");
+        Path rescriptPkgSrc = protoNodeModules.resolve("rescript");
+        Assume.assumeTrue("Skipping external-binary test: @rescript/runtime not found", Files.isDirectory(runtimeSrc));
+
+        Path tempDir = Files.createTempDirectory("rescript-v12-e2e-monorepo").toRealPath();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toString(), protoNodeModules.toString());
+
+        VirtualFile rootVf = null;
+        VirtualFile sharedVf = null;
+        VirtualFile appVf = null;
+        try {
+            Files.writeString(tempDir.resolve("rescript.json"), """
+                    {
+                      "name": "mono-e2e-root",
+                      "sources": [],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs",
+                      "dependencies": ["@acme/shared", "@acme/app"]
+                    }
+                    """, StandardCharsets.UTF_8);
+
+            Path sharedDir = tempDir.resolve("packages/shared");
+            Files.createDirectories(sharedDir.resolve("src"));
+            Files.writeString(sharedDir.resolve("rescript.json"), """
+                    {
+                      "name": "@acme/shared",
+                      "namespace": true,
+                      "sources": [{ "dir": "src", "subdirs": true }],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs"
+                    }
+                    """, StandardCharsets.UTF_8);
+            Files.writeString(sharedDir.resolve("src/Greeter.res"),
+                    "let greet = (name: string) => \"Hello \" ++ name\n", StandardCharsets.UTF_8);
+
+            Path appDir = tempDir.resolve("packages/app");
+            Files.createDirectories(appDir.resolve("src"));
+            Files.writeString(appDir.resolve("rescript.json"), """
+                    {
+                      "name": "@acme/app",
+                      "sources": [{ "dir": "src", "subdirs": true }],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs",
+                      "dependencies": ["@acme/shared"]
+                    }
+                    """, StandardCharsets.UTF_8);
+            Files.writeString(appDir.resolve("src/App.res"),
+                    "let message = AcmeShared.Greeter.greet(\"world\")\n", StandardCharsets.UTF_8);
+
+            Path nmRescript = tempDir.resolve("node_modules/@rescript");
+            Path nmAcme = tempDir.resolve("node_modules/@acme");
+            Files.createDirectories(nmRescript);
+            Files.createDirectories(nmAcme);
+            Files.createSymbolicLink(nmRescript.resolve(platformSrc.getFileName()), platformSrc);
+            Files.createSymbolicLink(nmRescript.resolve("runtime"), runtimeSrc);
+            if (Files.isDirectory(rescriptPkgSrc)) {
+                Files.createSymbolicLink(tempDir.resolve("node_modules/rescript"), rescriptPkgSrc);
+            }
+            Path sharedLink = nmAcme.resolve("shared");
+            Path appLink = nmAcme.resolve("app");
+            Files.createSymbolicLink(sharedLink, Paths.get("../../packages/shared"));
+            Files.createSymbolicLink(appLink, Paths.get("../../packages/app"));
+
+            rootVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(tempDir);
+            assertNotNull(rootVf);
+            rootVf.refresh(false, true);
+            PsiTestUtil.addContentRoot(getModule(), rootVf);
+
+            VirtualFile rootConfigVf = rootVf.findChild("rescript.json");
+            VirtualFile sharedConfigVf = rootVf.findFileByRelativePath("packages/shared/rescript.json");
+            VirtualFile appConfigVf = rootVf.findFileByRelativePath("packages/app/rescript.json");
+            sharedVf = rootVf.findFileByRelativePath("packages/shared/src/Greeter.res");
+            appVf = rootVf.findFileByRelativePath("packages/app/src/App.res");
+            assertNotNull(rootConfigVf);
+            assertNotNull(sharedConfigVf);
+            assertNotNull(appConfigVf);
+            assertNotNull(sharedVf);
+            assertNotNull(appVf);
+
+            assertEquals(rootConfigVf, ResPlatform.findBuildRootConfig(getProject(), sharedVf));
+            assertEquals(rootConfigVf, ResPlatform.findBuildRootConfig(getProject(), appVf));
+
+            ResCompiler compiler = getProject().getService(ResCompiler.class);
+
+            AtomicBoolean cleanDone = new AtomicBoolean(false);
+            compiler.run(sharedVf, CliType.Rescript.CLEAN, _v -> cleanDone.set(true));
+            PlatformTestUtil.waitWithEventsDispatching("Timed out waiting for monorepo clean", cleanDone::get, 30);
+
+            AtomicBoolean buildDone = new AtomicBoolean(false);
+            compiler.run(sharedVf, CliType.Rescript.MAKE, _v -> buildDone.set(true));
+            PlatformTestUtil.waitWithEventsDispatching("Timed out waiting for monorepo build", buildDone::get, 30);
+
+            assertNotNull(rootVf.findFileByRelativePath("packages/shared/lib/bs/compiler-info.json"));
+            assertNotNull(rootVf.findFileByRelativePath("packages/app/lib/bs/compiler-info.json"));
+            assertTrue(Files.isRegularFile(sharedDir.resolve("src/Greeter.res.mjs")));
+            assertTrue(Files.isRegularFile(appDir.resolve("src/App.res.mjs")));
+
+            ORErrorAnnotator.AnnotationResult initialAppResult = annotateWithResCompiler(appVf);
+            assertNotNull(initialAppResult);
+            assertTrue("Expected zero errors on initial monorepo build, got: " + initialAppResult.outputInfo(),
+                    initialAppResult.outputInfo().stream().noneMatch(info -> info.isError));
+
+            myFixture.openFileInEditor(sharedVf);
+            myFixture.openFileInEditor(appVf);
+            OREditorTracker.ensureInitialized(getProject());
+
+            Document sharedDoc = FileDocumentManager.getInstance().getDocument(sharedVf);
+            assertNotNull(sharedDoc);
+            Path greeterMjs = sharedDir.resolve("src/Greeter.res.mjs");
+            WriteCommandAction.runWriteCommandAction(getProject(),
+                    () -> sharedDoc.setText("let greet = (count: int) => count + 1\n"));
+            FileDocumentManager.getInstance().saveDocument(sharedDoc);
+
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "Timed out waiting for automatic monorepo rebuild after editing packages/shared",
+                    () -> {
+                        if (!compiler.isAvailable() || !Files.isRegularFile(greeterMjs)) {
+                            return false;
+                        }
+                        try {
+                            return Files.readString(greeterMjs, StandardCharsets.UTF_8).contains("+ 1");
+                        } catch (IOException e) {
+                            return false;
+                        }
+                    },
+                    30);
+
+            ORErrorAnnotator.AnnotationResult brokenAppResult = annotateWithResCompiler(appVf);
+            assertNotNull(brokenAppResult);
+            assertTrue("Expected type error in packages/app/src/App.res after breaking packages/shared",
+                    brokenAppResult.outputInfo().stream().anyMatch(info -> info.isError));
+
+            RescriptConsoleFilter consoleFilter = new RescriptConsoleFilter(getProject());
+            String errorLine = "  packages/app/src/App.res:1:39-46\n";
+            Filter.Result filterResult = consoleFilter.applyFilter(errorLine, errorLine.length());
+            assertNotNull("Expected monorepo-relative error line to match console filter", filterResult);
+            OpenFileHyperlinkInfo appLinkInfo = filterResult.getResultItems().stream()
+                    .map(Filter.ResultItem::getHyperlinkInfo)
+                    .filter(OpenFileHyperlinkInfo.class::isInstance)
+                    .map(OpenFileHyperlinkInfo.class::cast)
+                    .findFirst()
+                    .orElse(null);
+            assertNotNull("Expected OpenFileHyperlinkInfo for packages/app/src/App.res", appLinkInfo);
+            assertHyperlinkLocation(appLinkInfo, appVf, 0, 38);
+
+            Document appDoc = FileDocumentManager.getInstance().getDocument(appVf);
+            assertNotNull(appDoc);
+            Path appMjs = appDir.resolve("src/App.res.mjs");
+            WriteCommandAction.runWriteCommandAction(getProject(),
+                    () -> appDoc.setText("let message = AcmeShared.Greeter.greet(42)\n"));
+            FileDocumentManager.getInstance().saveDocument(appDoc);
+
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "Timed out waiting for automatic monorepo rebuild after fixing packages/app",
+                    () -> {
+                        if (!compiler.isAvailable() || !Files.isRegularFile(appMjs)) {
+                            return false;
+                        }
+                        try {
+                            return Files.readString(appMjs, StandardCharsets.UTF_8).contains("42");
+                        } catch (IOException e) {
+                            return false;
+                        }
+                    },
+                    30);
+
+            ORErrorAnnotator.AnnotationResult fixedAppResult = annotateWithResCompiler(appVf);
+            assertNotNull(fixedAppResult);
+            assertTrue("Expected zero errors after fixing packages/app/src/App.res, got: " + fixedAppResult.outputInfo(),
+                    fixedAppResult.outputInfo().stream().noneMatch(info -> info.isError));
+
+            BsConfig appConfig = BsConfigReader.read(appConfigVf);
+            assertContainsElements(appConfig.getDependencies(), "@acme/shared", "@rescript/runtime");
+
+            ORJsLibraryManager jsLibraryManager = new ORJsLibraryManager();
+            jsLibraryManager.execute(getProject(), new Continuation<>() {
+                @Override
+                public @NotNull CoroutineContext getContext() {
+                    return EmptyCoroutineContext.INSTANCE;
+                }
+
+                @Override
+                public void resumeWith(@NotNull Object o) {
+                }
+            });
+            JSLibraryManager ideJsLibraryManager = JSLibraryManager.getInstance(getProject());
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "Timed out waiting for ORJsLibraryManager to register hoisted monorepo dependencies",
+                    () -> {
+                        ScriptingLibraryModel model = ideJsLibraryManager.getLibraryByName("Bucklescript");
+                        if (model == null) {
+                            return false;
+                        }
+                        Set<String> paths = model.getSourceFiles().stream().map(VirtualFile::getPath).collect(Collectors.toSet());
+                        boolean hasShared = paths.contains(sharedLink.toString()) || paths.contains(sharedDir.toString());
+                        boolean hasRuntime = paths.contains(tempDir.resolve("node_modules/@rescript/runtime").toString())
+                                || paths.contains(runtimeSrc.toString());
+                        return hasShared && hasRuntime;
+                    },
+                    15);
+            ScriptingLibraryModel jsLibModel = ideJsLibraryManager.getLibraryByName("Bucklescript");
+            assertNotNull("Expected Bucklescript JS library to be created", jsLibModel);
+            Set<String> resolvedPaths = jsLibModel.getSourceFiles().stream().map(VirtualFile::getPath).collect(Collectors.toSet());
+            assertTrue("Expected @acme/shared in hoisted JS library deps: " + resolvedPaths,
+                    resolvedPaths.contains(sharedLink.toString()) || resolvedPaths.contains(sharedDir.toString()));
+            assertTrue("Expected hoisted @rescript/runtime in JS library deps: " + resolvedPaths,
+                    resolvedPaths.contains(tempDir.resolve("node_modules/@rescript/runtime").toString())
+                            || resolvedPaths.contains(runtimeSrc.toString()));
+
+            NamespaceIndex namespaceIndex = new NamespaceIndex();
+            Map<String, Void> indexedNamespaces = namespaceIndex.getIndexer().map(
+                    FileContentImpl.createByFile(sharedConfigVf, getProject()));
+            assertTrue("Expected AcmeShared namespace to be indexed from packages/shared/rescript.json",
+                    indexedNamespaces.containsKey("AcmeShared"));
+            Collection<String> allNamespaceKeys = FileBasedIndex.getInstance().getAllKeys(
+                    namespaceIndex.getName(), getProject());
+            assertTrue("Expected FileBasedIndex to contain AcmeShared, actual: " + allNamespaceKeys,
+                    allNamespaceKeys.contains("AcmeShared"));
+        } finally {
+            if (appVf != null) {
+                FileEditorManager.getInstance(getProject()).closeFile(appVf);
+            }
+            if (sharedVf != null) {
+                FileEditorManager.getInstance(getProject()).closeFile(sharedVf);
+            }
+            if (rootVf != null) {
+                PsiTestUtil.removeContentEntry(getModule(), rootVf);
+            }
+            safeDeleteTempProject(tempDir);
+        }
+    }
+
+    @Test
+    public void test_monorepo_v10_v11_pinned_dependencies_config_and_reverse_rebuild() throws IOException {
+        String hostOs = ORPlatform.getOsPrefix();
+        assertNotNull(hostOs);
+
+        Path tempDir = Files.createTempDirectory("rescript-v11-e2e-pinned").toRealPath();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toString());
+
+        VirtualFile rootVf = null;
+        VirtualFile sharedVf = null;
+        try {
+            Path buildLog = tempDir.resolve("builds.log");
+            Path legacyBin = tempDir.resolve("node_modules/rescript").resolve(hostOs).resolve("rescript");
+            Files.createDirectories(legacyBin.getParent());
+            Files.writeString(legacyBin,
+                    "#!/bin/sh\n" +
+                            "if [ \"$1\" = \"-V\" ]; then echo 'ReScript 11.1.4'; exit 0; fi\n" +
+                            "echo \"$(basename \"$PWD\"):$1\" >> \"" + buildLog + "\"\n" +
+                            "exit 0\n",
+                    StandardCharsets.UTF_8);
+            assertTrue(legacyBin.toFile().setExecutable(true));
+
+            Files.createDirectories(tempDir.resolve("packages/shared/src"));
+            Files.writeString(tempDir.resolve("packages/shared/rescript.json"),
+                    "{\"name\": \"shared\", \"sources\": [{\"dir\": \"src\"}]}", StandardCharsets.UTF_8);
+            Files.writeString(tempDir.resolve("packages/shared/src/Shared.res"),
+                    "let x = 1\n", StandardCharsets.UTF_8);
+
+            Files.createDirectories(tempDir.resolve("packages/app/src"));
+            Files.writeString(tempDir.resolve("packages/app/rescript.json"),
+                    "{\"name\": \"app\", \"dependencies\": [\"shared\"], \"pinned-dependencies\": [\"shared\"], \"sources\": [{\"dir\": \"src\"}]}",
+                    StandardCharsets.UTF_8);
+            Files.writeString(tempDir.resolve("packages/app/src/App.res"),
+                    "let y = Shared.x\n", StandardCharsets.UTF_8);
+
+            rootVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(tempDir);
+            assertNotNull(rootVf);
+            rootVf.refresh(false, true);
+            PsiTestUtil.addContentRoot(getModule(), rootVf);
+
+            VirtualFile sharedConfigVf = rootVf.findFileByRelativePath("packages/shared/rescript.json");
+            VirtualFile appConfigVf = rootVf.findFileByRelativePath("packages/app/rescript.json");
+            sharedVf = rootVf.findFileByRelativePath("packages/shared/src/Shared.res");
+            assertNotNull(sharedConfigVf);
+            assertNotNull(appConfigVf);
+            assertNotNull(sharedVf);
+
+            BsConfig appConfig = BsConfigReader.read(appConfigVf);
+            assertContainsElements(appConfig.getPinnedDependencies(), "shared");
+            assertEquals(sharedConfigVf, ResPlatform.findBuildRootConfig(getProject(), sharedVf));
+            assertEquals(List.of(appConfigVf), ResPlatform.findDependentPinnedConfigs(getProject(), sharedConfigVf));
+
+            myFixture.openFileInEditor(sharedVf);
+            OREditorTracker.ensureInitialized(getProject());
+
+            Document sharedDoc = FileDocumentManager.getInstance().getDocument(sharedVf);
+            assertNotNull(sharedDoc);
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> sharedDoc.setText("let x = 2\n"));
+            FileDocumentManager.getInstance().saveDocument(sharedDoc);
+
+            ResCompiler compiler = getProject().getService(ResCompiler.class);
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "Timed out waiting for v11 shared + reverse-dependency app builds",
+                    () -> {
+                        if (!Files.isRegularFile(buildLog) || !compiler.isAvailable()) {
+                            return false;
+                        }
+                        try {
+                            return Files.readAllLines(buildLog, StandardCharsets.UTF_8).size() >= 2;
+                        } catch (IOException e) {
+                            return false;
+                        }
+                    },
+                    15);
+
+            assertEquals(List.of("shared:build", "app:build"), Files.readAllLines(buildLog, StandardCharsets.UTF_8));
+        } finally {
+            if (sharedVf != null) {
+                FileEditorManager.getInstance(getProject()).closeFile(sharedVf);
+            }
+            if (rootVf != null) {
+                PsiTestUtil.removeContentEntry(getModule(), rootVf);
+            }
+            safeDeleteTempProject(tempDir);
+        }
+    }
+
+    private @Nullable ORErrorAnnotator.AnnotationResult annotateWithResCompiler(@NotNull VirtualFile file) {
+        PsiFile psiFile = PsiManager.getInstance(getProject()).findFile(file);
+        assertNotNull(psiFile);
+        ORCompilerManager compilerManager = getProject().getService(ORCompilerManager.class);
+        ORResolvedCompiler<?> resolved = compilerManager.getCompiler(file);
+        assertInstanceOf(resolved, ResResolvedCompiler.class);
+        myFixture.openFileInEditor(file);
+        ORErrorAnnotator.InitialInfo<ResResolvedCompiler> init =
+                ResErrorAnnotator.collectInformation((ResResolvedCompiler) resolved, myFixture.getEditor(), psiFile);
+        assertNotNull("Expected InitialInfo for " + file.getPath(), init);
+        return ResErrorAnnotator.doAnnotate(init);
     }
 
     // -------------------------------------------------------------------------
