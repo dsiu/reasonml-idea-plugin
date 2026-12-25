@@ -3,9 +3,11 @@ package com.reason.ide.console.rescript;
 import com.intellij.execution.filters.*;
 import com.intellij.openapi.project.*;
 import com.intellij.openapi.vfs.*;
+import com.reason.comp.rescript.*;
 import com.reason.ide.console.*;
 import org.jetbrains.annotations.*;
 
+import java.io.*;
 import java.util.regex.*;
 
 import static com.reason.comp.CompilerOutputAnalyzer.*;
@@ -54,11 +56,61 @@ public class RescriptConsoleFilter extends ORConsoleFilter {
 
     @Override
     protected @Nullable OpenFileHyperlinkInfo getHyperlinkInfo(String filePath, int documentLine, int documentColumn) {
-        OpenFileHyperlinkInfo hyperlinkInfo = null;
+        VirtualFile sourceFile = resolveSourceFile(filePath);
+        if (sourceFile != null) {
+            return new OpenFileHyperlinkInfo(myProject, sourceFile, documentLine, documentColumn);
+        }
+        return null;
+    }
+
+    private @Nullable VirtualFile resolveSourceFile(@Nullable String filePath) {
+        if (filePath == null || filePath.isBlank()) {
+            return null;
+        }
+
         VirtualFile sourceFile = LocalFileSystem.getInstance().findFileByPath(filePath);
         if (sourceFile != null) {
-            hyperlinkInfo = new OpenFileHyperlinkInfo(myProject, sourceFile, documentLine, documentColumn);
+            return sourceFile;
         }
-        return hyperlinkInfo;
+
+        if (new File(filePath).isAbsolute()) {
+            return null;
+        }
+
+        String relativePath = filePath.replace('\\', '/');
+        if (relativePath.startsWith("./")) {
+            relativePath = relativePath.substring(2);
+        }
+
+        ResCompiler compiler = myProject.getService(ResCompiler.class);
+        VirtualFile activeConfigDir = compiler != null ? compiler.getActiveConfigDir() : null;
+        if (activeConfigDir != null && activeConfigDir.isValid()) {
+            sourceFile = activeConfigDir.findFileByRelativePath(relativePath);
+            if (sourceFile != null) {
+                return sourceFile;
+            }
+        }
+
+        if (!DumbService.isDumb(myProject)) {
+            for (VirtualFile configFile : ResPlatform.findConfigFiles(myProject)) {
+                VirtualFile configDir = configFile.getParent();
+                if (configDir != null && configDir.isValid()) {
+                    sourceFile = configDir.findFileByRelativePath(relativePath);
+                    if (sourceFile != null) {
+                        return sourceFile;
+                    }
+                }
+            }
+        }
+
+        String basePath = myProject.getBasePath();
+        if (basePath != null) {
+            VirtualFile baseDir = LocalFileSystem.getInstance().findFileByPath(basePath);
+            if (baseDir != null && baseDir.isValid()) {
+                return baseDir.findFileByRelativePath(relativePath);
+            }
+        }
+
+        return null;
     }
 }

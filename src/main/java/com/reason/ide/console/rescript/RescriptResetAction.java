@@ -1,5 +1,6 @@
 package com.reason.ide.console.rescript;
 
+import com.intellij.ide.*;
 import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.project.*;
 import com.reason.comp.*;
@@ -27,7 +28,10 @@ public class RescriptResetAction extends CompilerAction {
         Project project = e.getProject();
         ResCompiler compiler = project != null ? project.getService(ResCompiler.class) : null;
         if (compiler != null) {
-            doAction(project, CliType.Rescript.CLEAN, (_void) -> e.getPresentation().setEnabled(compiler.isAvailable()));
+            doAction(project, CliType.Rescript.CLEAN, (_void) -> {
+                e.getPresentation().setEnabled(compiler.isAvailable());
+                ActivityTracker.getInstance().inc();
+            });
         }
     }
 
