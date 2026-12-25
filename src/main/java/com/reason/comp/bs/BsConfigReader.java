@@ -33,13 +33,19 @@ public class BsConfigReader {
     }
 
     private static void registerImplicitRuntimeDependency(@NotNull VirtualFile configFile, @NotNull BsConfig config) {
-        VirtualFile parent = configFile.getParent();
-        if (parent != null) {
-            VirtualFile runtimeDir = parent.findFileByRelativePath(
-                    ORConstants.NODE_MODULES + "/" + ORConstants.RESCRIPT_RUNTIME_DEPENDENCY);
+        if (config.getDependencies().contains(ORConstants.RESCRIPT_RUNTIME_DEPENDENCY)) {
+            return;
+        }
+        String relativeRuntimePath = ORConstants.NODE_MODULES + "/" + ORConstants.RESCRIPT_RUNTIME_DEPENDENCY;
+        VirtualFile dir = configFile.getParent();
+        Set<VirtualFile> visited = new HashSet<>();
+        while (dir != null && visited.add(dir)) {
+            VirtualFile runtimeDir = dir.findFileByRelativePath(relativeRuntimePath);
             if (runtimeDir != null && runtimeDir.isDirectory()) {
                 config.addDependency(ORConstants.RESCRIPT_RUNTIME_DEPENDENCY);
+                return;
             }
+            dir = dir.getParent();
         }
     }
 
@@ -184,6 +190,9 @@ public class BsConfigReader {
             readStringArray(top, "bs-dev-dependencies", devDeps, true);
             readStringArray(top, "dev-dependencies", devDeps, true);
 
+            Set<String> pinnedDeps = new HashSet<>();
+            readStringArray(top, "pinned-dependencies", pinnedDeps, true);
+
             Set<String> flags = new LinkedHashSet<>();
             readStringArray(top, "bsc-flags", flags, true);
             readStringArray(top, "compiler-flags", flags, true);
@@ -219,7 +228,7 @@ public class BsConfigReader {
             String suffix = getString(top, "suffix");
             String externalStdlib = getString(top, "external-stdlib");
 
-            return new BsConfig(name, namespace, sources, devSources, externals, deps, devDeps,
+            return new BsConfig(name, namespace, sources, devSources, externals, deps, devDeps, pinnedDeps,
                     flags, ppx, jsxVersion, jsxMode, jsxModule, jsxPreserve, uncurried,
                     experimentalFeatures, warningsNumber, warningsError, suffix, externalStdlib);
         }

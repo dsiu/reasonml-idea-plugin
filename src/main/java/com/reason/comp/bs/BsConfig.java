@@ -21,6 +21,7 @@ public class BsConfig {
     private final Set<String> myDevSources = new HashSet<>();
     private final Set<String> myDeps = new HashSet<>();
     private final Set<String> myDevDeps = new HashSet<>();
+    private final Set<String> myPinnedDeps = new HashSet<>();
     private final Set<String> myBscFlags = new LinkedHashSet<>();
     private final Set<String> myOpenedDeps = new HashSet<>();
     private final Map<String, Boolean> myExperimentalFeatures = new HashMap<>();
@@ -42,6 +43,18 @@ public class BsConfig {
              boolean jsxPreserve, boolean uncurried, @Nullable Map<String, Boolean> experimentalFeatures,
              @Nullable String warningsNumber, @Nullable String warningsError,
              @Nullable String suffix, @Nullable String externalStdlib) {
+        this(name, namespace, sources, devSources, externals, deps, devDeps, null, bscFlags, ppx,
+                jsxVersion, jsxMode, jsxModule, jsxPreserve, uncurried, experimentalFeatures,
+                warningsNumber, warningsError, suffix, externalStdlib);
+    }
+
+    BsConfig(@NotNull String name, @Nullable String namespace, @Nullable Set<String> sources,
+             @Nullable Set<String> devSources, @Nullable Set<String> externals, @Nullable Set<String> deps,
+             @Nullable Set<String> devDeps, @Nullable Set<String> pinnedDeps, @NotNull Set<String> bscFlags,
+             @Nullable List<String> ppx, @Nullable String jsxVersion, @Nullable String jsxMode,
+             @Nullable String jsxModule, boolean jsxPreserve, boolean uncurried,
+             @Nullable Map<String, Boolean> experimentalFeatures, @Nullable String warningsNumber,
+             @Nullable String warningsError, @Nullable String suffix, @Nullable String externalStdlib) {
         myName = name;
         myNamespace = namespace == null ? "" : namespace;
         myJsxVersion = jsxVersion;
@@ -68,6 +81,9 @@ public class BsConfig {
         }
         if (devDeps != null) {
             myDevDeps.addAll(devDeps);
+        }
+        if (pinnedDeps != null) {
+            myPinnedDeps.addAll(pinnedDeps);
         }
         if (experimentalFeatures != null) {
             myExperimentalFeatures.putAll(experimentalFeatures);
@@ -125,6 +141,10 @@ public class BsConfig {
 
     public @NotNull Set<String> getDevDependencies() {
         return myDevDeps;
+    }
+
+    public @NotNull Set<String> getPinnedDependencies() {
+        return myPinnedDeps;
     }
 
     public @NotNull Set<String> getBscFlags() {
