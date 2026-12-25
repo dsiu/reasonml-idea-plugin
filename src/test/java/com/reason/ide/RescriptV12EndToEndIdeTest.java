@@ -5,6 +5,7 @@ import com.intellij.codeInsight.daemon.impl.*;
 import com.intellij.execution.filters.*;
 import com.intellij.execution.process.*;
 import com.intellij.lang.annotation.*;
+import com.intellij.openapi.command.*;
 import com.intellij.openapi.editor.*;
 import com.intellij.openapi.fileEditor.*;
 import com.intellij.openapi.vfs.*;
@@ -692,6 +693,103 @@ public class RescriptV12EndToEndIdeTest extends ORBasePlatformTestCase {
             assertTrue("Expected real type error diagnostic", errInfo.isError);
             assertTrue("Unexpected error message: " + errInfo.message, errInfo.message.contains("string"));
         } finally {
+            safeDeleteTempProject(tempDir);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-2 (monorepo plan): Real v12 save on first tab + mid-build fix save
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_real_v12_save_on_first_tab_and_mid_build_fix_recovers_zero_errors() throws Exception {
+        Path protoDir = resolveRealRescriptProtoDir();
+        Assume.assumeTrue("Skipping external-binary test: rescript@12.3.1 not found", protoDir != null);
+
+        Path tempDir = Files.createTempDirectory("rescript-v12-e2e-rebuild").toRealPath();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toString(), protoDir.toRealPath().toString());
+        VirtualFile rootVf = null;
+        VirtualFile mainVf = null;
+        try {
+            Files.createSymbolicLink(tempDir.resolve("node_modules"), protoDir.resolve("node_modules"));
+            Files.createDirectories(tempDir.resolve("src"));
+            Files.writeString(tempDir.resolve("rescript.json"), """
+                    {
+                      "name": "e2e-rebuild",
+                      "sources": [{ "dir": "src", "subdirs": true }],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs",
+                      "jsx": { "version": 4 }
+                    }
+                    """, StandardCharsets.UTF_8);
+
+            Path mainPath = Files.writeString(tempDir.resolve("src/Main.res"), "let answer: int = 1\n", StandardCharsets.UTF_8);
+
+            rootVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(tempDir);
+            assertNotNull(rootVf);
+            rootVf.refresh(false, true);
+            PsiTestUtil.addContentRoot(getModule(), rootVf);
+
+            mainVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(mainPath);
+            assertNotNull(mainVf);
+
+            myFixture.openFileInEditor(mainVf);
+            OREditorTracker.ensureInitialized(getProject());
+
+            Document doc = FileDocumentManager.getInstance().getDocument(mainVf);
+            assertNotNull(doc);
+            ResCompiler compiler = getProject().getService(ResCompiler.class);
+
+            // 1. Introduce a type error in the first opened tab and save
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> doc.setText("let answer: int = \"broken\"\n"));
+            FileDocumentManager.getInstance().saveDocument(doc);
+
+            // Start build immediately on the broken file, then fix and save while the build is in flight
+            AtomicBoolean firstBuildDone = new AtomicBoolean(false);
+            compiler.run(mainVf, CliType.Rescript.MAKE, _void -> firstBuildDone.set(true));
+
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> doc.setText("let answer: int = 42\n"));
+            FileDocumentManager.getInstance().saveDocument(doc);
+
+            Path generatedMjs = tempDir.resolve("src/Main.res.mjs");
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "Timed out waiting for coalesced rebuild to emit fixed Main.res.mjs",
+                    () -> {
+                        if (!firstBuildDone.get() || !compiler.isAvailable() || !Files.isRegularFile(generatedMjs)) {
+                            return false;
+                        }
+                        try {
+                            return Files.readString(generatedMjs, StandardCharsets.UTF_8).contains("42");
+                        } catch (IOException e) {
+                            return false;
+                        }
+                    },
+                    30);
+
+            String mjsContent = Files.readString(generatedMjs, StandardCharsets.UTF_8);
+            assertTrue("Expected Main.res.mjs to reflect fixed code (42), got:\n" + mjsContent, mjsContent.contains("42"));
+            assertTrue("Expected lib/bs/compiler-info.json after rebuild", Files.isRegularFile(tempDir.resolve("lib/bs/compiler-info.json")));
+
+            ORCompilerManager compilerManager = getProject().getService(ORCompilerManager.class);
+            ORResolvedCompiler<?> resolved = compilerManager.getCompiler(mainVf);
+            assertInstanceOf(resolved, ResResolvedCompiler.class);
+            ResResolvedCompiler resCompiler = (ResResolvedCompiler) resolved;
+
+            PsiFile mainPsi = PsiManager.getInstance(getProject()).findFile(mainVf);
+            assertNotNull(mainPsi);
+            ORErrorAnnotator.InitialInfo<ResResolvedCompiler> init =
+                    ResErrorAnnotator.collectInformation(resCompiler, myFixture.getEditor(), mainPsi);
+            assertNotNull("collectInformation should succeed after rebuild", init);
+            ORErrorAnnotator.AnnotationResult result = ResErrorAnnotator.doAnnotate(init);
+            assertNotNull(result);
+            assertEmpty("Expected zero ResErrorAnnotator diagnostics after fixed save", result.outputInfo());
+        } finally {
+            if (mainVf != null) {
+                FileEditorManager.getInstance(getProject()).closeFile(mainVf);
+            }
+            if (rootVf != null) {
+                PsiTestUtil.removeContentEntry(getModule(), rootVf);
+            }
             safeDeleteTempProject(tempDir);
         }
     }

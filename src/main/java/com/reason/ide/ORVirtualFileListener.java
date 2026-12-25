@@ -4,14 +4,18 @@ import com.intellij.openapi.application.*;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.*;
 import com.intellij.openapi.project.*;
+import com.intellij.openapi.roots.*;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.*;
 import com.intellij.openapi.vfs.newvfs.events.*;
 import com.reason.*;
 import com.reason.comp.*;
 import com.reason.comp.bs.*;
 import com.reason.comp.esy.*;
+import com.reason.comp.rescript.*;
 import com.reason.hints.*;
 import com.reason.ide.console.*;
+import com.reason.ide.settings.*;
 import jpsplugin.com.reason.*;
 import org.jetbrains.annotations.*;
 
@@ -48,14 +52,83 @@ class ORVirtualFileListener implements AsyncFileListener {
         }
 
         private static <E extends VFileEvent> void handleEvent(@NotNull E event) {
-            if (event instanceof VFileContentChangeEvent) {
-                handleFileContentChangeEvent((VFileContentChangeEvent) event);
+            if (event instanceof VFileContentChangeEvent contentChangeEvent) {
+                handleFileContentChangeEvent(contentChangeEvent);
                 showHideToolWindowsForConfigurationFiles(event);
-            } else if (event instanceof VFileCreateEvent || event instanceof VFileDeleteEvent) {
+                maybeScheduleRescriptRebuild(contentChangeEvent.getFile(), null);
+            } else if (event instanceof VFileCreateEvent || event instanceof VFileDeleteEvent || event instanceof VFileMoveEvent) {
                 showHideToolWindowsForConfigurationFiles(event);
-            } else if (event instanceof VFilePropertyChangeEvent && ((VFilePropertyChangeEvent) event).isRename()) {
+                VirtualFile file = event.getFile();
+                if (file != null) {
+                    maybeScheduleRescriptRebuild(file, null);
+                }
+            } else if (event instanceof VFilePropertyChangeEvent propEvent && propEvent.isRename()) {
                 showHideToolWindowsForConfigurationFiles(event);
+                String oldName = propEvent.getOldValue() instanceof String s ? s : null;
+                maybeScheduleRescriptRebuild(propEvent.getFile(), oldName);
             }
+        }
+
+        private static void maybeScheduleRescriptRebuild(@NotNull VirtualFile file, @Nullable String previousName) {
+            if (!isRescriptRebuildTrigger(file, previousName)) {
+                return;
+            }
+            VirtualFile lookupFile = file.isValid() ? file : file.getParent();
+            if (lookupFile == null || !lookupFile.isValid()) {
+                return;
+            }
+
+            for (Project project : ProjectManager.getInstance().getOpenProjects()) {
+                if (project.isDisposed()) {
+                    continue;
+                }
+                ORSettings settings = project.getService(ORSettings.class);
+                if (settings == null || !settings.isBsEnabled()) {
+                    continue;
+                }
+                if (!isFileInProject(project, lookupFile)) {
+                    continue;
+                }
+                if (hasRescriptCompiler(project, lookupFile)) {
+                    ResCompiler resCompiler = project.getService(ResCompiler.class);
+                    if (resCompiler != null) {
+                        resCompiler.scheduleRebuild(lookupFile);
+                    }
+                }
+            }
+        }
+
+        private static boolean isRescriptRebuildTrigger(@NotNull VirtualFile file, @Nullable String previousName) {
+            if (file.isDirectory()) {
+                return false;
+            }
+            String path = file.getPath();
+            if (path.contains("/" + NODE_MODULES + "/") || path.contains("/lib/bs/")) {
+                return false;
+            }
+            return isRescriptFileName(file.getName()) || (previousName != null && isRescriptFileName(previousName));
+        }
+
+        private static boolean isRescriptFileName(@NotNull String name) {
+            return name.endsWith(".res") || name.endsWith(".resi") || RESCRIPT_CONFIG_FILENAME.equals(name);
+        }
+
+        private static boolean isFileInProject(@NotNull Project project, @NotNull VirtualFile lookupFile) {
+            if (ProjectFileIndex.getInstance(project).isInContent(lookupFile)) {
+                return true;
+            }
+            String basePath = project.getBasePath();
+            return basePath != null && FileUtil.isAncestor(basePath, lookupFile.getPath(), false);
+        }
+
+        private static boolean hasRescriptCompiler(@NotNull Project project, @NotNull VirtualFile lookupFile) {
+            if (!lookupFile.isDirectory() && FileHelper.isCompilable(lookupFile.getFileType())) {
+                ORCompilerManager compilerManager = project.getService(ORCompilerManager.class);
+                if (compilerManager != null) {
+                    return compilerManager.getCompiler(lookupFile) instanceof ResResolvedCompiler;
+                }
+            }
+            return ResPlatform.findRescriptExecutable(project, lookupFile) != null;
         }
 
         private static <E extends VFileEvent> void showHideToolWindowsForConfigurationFiles(@NotNull E event) {

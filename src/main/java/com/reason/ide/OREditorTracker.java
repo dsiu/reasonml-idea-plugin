@@ -1,6 +1,7 @@
 package com.reason.ide;
 
 import com.intellij.openapi.*;
+import com.intellij.openapi.application.*;
 import com.intellij.openapi.components.*;
 import com.intellij.openapi.editor.*;
 import com.intellij.openapi.editor.event.*;
@@ -20,7 +21,14 @@ import static com.intellij.openapi.fileEditor.FileEditorManagerListener.*;
 
 @Service(Service.Level.PROJECT)
 public final class OREditorTracker implements Disposable {
+    private static final Key<Boolean> LISTENERS_ATTACHED = Key.create("OREditorTracker.LISTENERS_ATTACHED");
     private final MessageBusConnection m_messageBusConnection;
+
+    public static void ensureInitialized(@NotNull Project project) {
+        if (!project.isDisposed()) {
+            project.getService(OREditorTracker.class);
+        }
+    }
 
     public OREditorTracker(@NotNull Project project) {
         m_messageBusConnection = project.getMessageBus().connect(this);
@@ -35,17 +43,8 @@ public final class OREditorTracker implements Disposable {
                     insightManager.downloadRincewindIfNeeded(file);
                 }
 
-                FileType fileType = file.getFileType();
-                if (FileHelper.isCompilable(fileType)) {
-                    FileEditor selectedEditor = source.getSelectedEditor(file);
-                    Document document = FileDocumentManager.getInstance().getDocument(file);
-                    if (selectedEditor instanceof TextEditor && document != null) {
-                        document.addDocumentListener(new ORDocumentEventListener((TextEditor) selectedEditor), selectedEditor);
-
-                        CompileOnSave saveListener = new CompileOnSave(project, file);
-                        selectedEditor.addPropertyChangeListener(saveListener);
-                        Disposer.register(selectedEditor, () -> selectedEditor.removePropertyChangeListener(saveListener));
-                    }
+                for (FileEditor editor : source.getAllEditors(file)) {
+                    attachListeners(project, editor, file);
                 }
             }
 
@@ -62,6 +61,53 @@ public final class OREditorTracker implements Disposable {
                 }
             }
         });
+
+        Application app = ApplicationManager.getApplication();
+        if (app.isDispatchThread()) {
+            attachToOpenEditors(project);
+        } else {
+            app.invokeLater(() -> attachToOpenEditors(project), project.getDisposed());
+        }
+    }
+
+    private static void attachToOpenEditors(@NotNull Project project) {
+        if (project.isDisposed()) {
+            return;
+        }
+        FileEditorManager editorManager = FileEditorManager.getInstance(project);
+        if (editorManager == null) {
+            return;
+        }
+        for (FileEditor editor : editorManager.getAllEditors()) {
+            attachListeners(project, editor, editor.getFile());
+        }
+    }
+
+    private static void attachListeners(@NotNull Project project, @NotNull FileEditor editor, @Nullable VirtualFile file) {
+        if (!(editor instanceof TextEditor textEditor)) {
+            return;
+        }
+        VirtualFile targetFile = file != null ? file : editor.getFile();
+        if (targetFile == null) {
+            return;
+        }
+        boolean compilable = FileHelper.isCompilable(targetFile.getFileType());
+        if (!compilable && !FileHelper.isRescriptConfigJson(targetFile)) {
+            return;
+        }
+        if (Boolean.TRUE.equals(editor.getUserData(LISTENERS_ATTACHED))) {
+            return;
+        }
+
+        editor.putUserData(LISTENERS_ATTACHED, Boolean.TRUE);
+        if (compilable) {
+            Document document = textEditor.getEditor().getDocument();
+            document.addDocumentListener(new ORDocumentEventListener(textEditor), editor);
+        }
+
+        CompileOnSave saveListener = new CompileOnSave(project, targetFile);
+        editor.addPropertyChangeListener(saveListener);
+        Disposer.register(editor, () -> editor.removePropertyChangeListener(saveListener));
     }
 
     @Override

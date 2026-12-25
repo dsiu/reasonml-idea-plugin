@@ -21,6 +21,7 @@ public class ORPostStartupActivity implements ProjectActivity, DumbAware {
     @Override
     public @Nullable Object execute(@NotNull Project project, @NotNull Continuation<? super Unit> continuation) {
         ORFileDocumentListener.ensureSubscribed(project);
+        OREditorTracker.ensureInitialized(project);
         LOG.debug("Subscribed project and document listeners.");
 
         DumbService.getInstance(project).smartInvokeLater(() -> {
