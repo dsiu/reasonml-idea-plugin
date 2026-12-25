@@ -97,26 +97,56 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
     }
 
     @VisibleForTesting
+    static @Nullable VirtualFile findDependencyDir(
+            @NotNull Project project,
+            @NotNull VirtualFile configFile,
+            @NotNull String dependency) {
+        String basePath = project.getBasePath();
+        VirtualFile searchDir = configFile.getParent();
+        Set<VirtualFile> visitedDirs = new HashSet<>();
+        while (searchDir != null && visitedDirs.add(searchDir)) {
+            VirtualFile nodeModules = searchDir.findChild(ORConstants.NODE_MODULES);
+            if (nodeModules != null && nodeModules.isDirectory()) {
+                VirtualFile depDir = nodeModules.findFileByRelativePath(dependency);
+                if (depDir != null && depDir.isDirectory()) {
+                    return depDir;
+                }
+            }
+
+            if (basePath != null && searchDir.getPath().equals(basePath)) {
+                break;
+            }
+            searchDir = searchDir.getParent();
+        }
+        return null;
+    }
+
+    @VisibleForTesting
     @NotNull List<VirtualFile> readConfigDependencies(
             @NotNull Project project,
             @NotNull String nodeModulesDir,
             @NotNull VirtualFile configFile,
             @NotNull Set<VirtualFile> visitedConfigs) {
-        List<VirtualFile> result = new ArrayList<>();
-        if (!visitedConfigs.add(configFile)) {
-            return result;
+        VirtualFile canonicalConfig = configFile.getCanonicalFile();
+        VirtualFile visitKey = canonicalConfig != null ? canonicalConfig : configFile;
+        if (!visitedConfigs.add(visitKey)) {
+            return Collections.emptyList();
         }
 
         LOG.debug("Read deps from", configFile);
 
+        Set<VirtualFile> result = new LinkedHashSet<>();
         VirtualFilePointerManager vFilePointerManager = VirtualFilePointerManager.getInstance();
         BsConfig bsConfig = BsConfigReader.read(configFile);
+        Set<String> dependencies = new LinkedHashSet<>(bsConfig.getDependencies());
+        dependencies.addAll(bsConfig.getPinnedDependencies());
 
         JSLibraryManager jsLibraryManager = JSLibraryManager.getInstance(project);
         Disposable disposable = Disposer.newDisposable(jsLibraryManager, "ORJsLibraryManager");
         try {
-            for (String dependency : bsConfig.getDependencies()) {
-                String depDirUrl = nodeModulesDir + dependency;
+            for (String dependency : dependencies) {
+                VirtualFile resolvedDepDir = findDependencyDir(project, configFile, dependency);
+                String depDirUrl = resolvedDepDir != null ? resolvedDepDir.getUrl() : nodeModulesDir + dependency;
                 VirtualFilePointer dirPointer = vFilePointerManager.create(depDirUrl, disposable,
                         new VirtualFilePointerListener() {
                             @Override
@@ -164,6 +194,6 @@ public class ORJsLibraryManager implements ProjectActivity, DumbAware {
             Disposer.dispose(disposable);
         }
 
-        return result;
+        return new ArrayList<>(result);
     }
 }

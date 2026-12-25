@@ -1,10 +1,12 @@
 package com.reason.ide.search.index;
 
+import com.intellij.openapi.project.*;
 import com.intellij.openapi.vfs.*;
 import com.intellij.util.indexing.*;
 import com.intellij.util.io.*;
 import com.reason.*;
 import com.reason.comp.bs.*;
+import com.reason.comp.rescript.*;
 import com.reason.ide.files.*;
 import com.reason.lang.core.*;
 import com.reason.lang.core.psi.impl.*;
@@ -14,7 +16,7 @@ import org.jetbrains.annotations.*;
 import java.util.*;
 
 public class NamespaceIndex extends ScalarIndexExtension<String> {
-    private static final int VERSION = 6;
+    private static final int VERSION = 7;
     private static final ID<String, Void> INDEX_ID = ID.create("reason.index.bsconfig");
     private static final Log LOG = Log.create("index.namespace");
 
@@ -53,8 +55,11 @@ public class NamespaceIndex extends ScalarIndexExtension<String> {
             } else {
                 BsConfig config = BsConfigReader.read(dataFile);
                 if (config.hasNamespace()) {
-                    VirtualFile contentRoot = BsPlatform.findConfigFiles(inputData.getProject()).stream().findFirst().orElse(null);
-                    if (contentRoot != null) {
+                    Project project = inputData.getProject();
+                    boolean hasConfig = project != null
+                            && (!ResPlatform.findConfigFiles(project).isEmpty()
+                            || !BsPlatform.findConfigFiles(project).isEmpty());
+                    if (hasConfig) {
                         String namespace = config.getNamespace();
                         if (LOG.isDebugEnabled()) {
                             LOG.debug("Indexing " + dataFile + " with namespace " + namespace);
@@ -75,6 +80,8 @@ public class NamespaceIndex extends ScalarIndexExtension<String> {
 
     @Override
     public @NotNull FileBasedIndex.InputFilter getInputFilter() {
-        return file -> file.getFileType() instanceof DuneFileType || FileHelper.isRescriptConfigJson(file);
+        return file -> file.getFileType() instanceof DuneFileType
+                || FileHelper.isRescriptConfigJson(file)
+                || FileHelper.isBsConfigJson(file);
     }
 }
