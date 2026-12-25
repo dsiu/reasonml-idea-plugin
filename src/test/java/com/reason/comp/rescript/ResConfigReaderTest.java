@@ -11,6 +11,9 @@ import org.junit.*;
 import org.junit.runner.*;
 import org.junit.runners.*;
 
+import java.io.*;
+import java.nio.charset.*;
+import java.nio.file.*;
 import java.util.*;
 
 @RunWith(JUnit4.class)
@@ -204,5 +207,145 @@ public class ResConfigReaderTest extends ORBasePlatformTestCase {
         }
         System.out.printf("PERF ResConfigReader.read() 50-dep rescript.json (N=%d): p50=%.3fms p95=%.3fms p99=%.3fms total=%.1fms%n",
                 iterations, p50 / 1_000_000.0, p95 / 1_000_000.0, p99 / 1_000_000.0, total / 1_000_000.0);
+    }
+
+    @Test
+    public void testPinnedDependencies() {
+        String rescriptJson = "{" +
+                "\"name\": \"monorepo-app\"," +
+                "\"dependencies\": [\"@acme/shared\", \"@rescript/react\"]," +
+                "\"pinned-dependencies\": [\"@acme/shared\", \"@acme/ui\"]" +
+                "}";
+        BsConfig resConfig = ResConfigReader.read(new LightVirtualFile("rescript.json", rescriptJson));
+        assertContainsElements(resConfig.getPinnedDependencies(), "@acme/shared", "@acme/ui");
+        assertSize(2, resConfig.getPinnedDependencies());
+        assertSize(2, resConfig.getDependencies());
+        assertEmpty(resConfig.getDevDependencies());
+
+        String bsJson = "{" +
+                "\"name\": \"v11-workspace-app\"," +
+                "\"bs-dependencies\": [\"@acme/core\"]," +
+                "\"pinned-dependencies\": [\"@acme/core\"]" +
+                "}";
+        BsConfig bsConfig = BsConfigReader.read(new LightVirtualFile("bsconfig.json", bsJson));
+        assertContainsElements(bsConfig.getPinnedDependencies(), "@acme/core");
+        assertSize(1, bsConfig.getPinnedDependencies());
+
+        BsConfig emptyConfig = ResConfigReader.read(new LightVirtualFile("rescript.json", "{\"name\": \"no-pinned\"}"));
+        assertEmpty(emptyConfig.getPinnedDependencies());
+
+        BsConfig malformedConfig = ResConfigReader.read(new LightVirtualFile("rescript.json",
+                "{\"name\": \"bad-pinned\", \"pinned-dependencies\": [\"ok\", \"\", 42, null]}"));
+        assertContainsElements(malformedConfig.getPinnedDependencies(), "ok");
+        assertSize(1, malformedConfig.getPinnedDependencies());
+
+        BsConfig nonArrayConfig = ResConfigReader.read(new LightVirtualFile("rescript.json",
+                "{\"name\": \"non-array\", \"pinned-dependencies\": {\"a\": true}}"));
+        assertEmpty(nonArrayConfig.getPinnedDependencies());
+    }
+
+    @Test
+    public void testImplicitRescriptRuntimeHoistedInMonorepo() {
+        myFixture.addFileToProject("monorepo/node_modules/@rescript/runtime/lib/ocaml/Stdlib.resi", "");
+        PsiFile configPsi = myFixture.addFileToProject("monorepo/packages/app/rescript.json",
+                "{\"name\": \"@acme/app\", \"dependencies\": [\"@acme/shared\"], \"pinned-dependencies\": [\"@acme/shared\"]}");
+
+        BsConfig config = BsConfigReader.read(configPsi.getVirtualFile());
+        assertContainsElements(config.getDependencies(), "@acme/shared", ORConstants.RESCRIPT_RUNTIME_DEPENDENCY);
+        assertSize(2, config.getDependencies());
+        assertContainsElements(config.getPinnedDependencies(), "@acme/shared");
+        assertSize(1, config.getPinnedDependencies());
+    }
+
+    @Test
+    public void testHoistedRescriptRuntimeOnRealDiskLayout() throws IOException {
+        Path tempRoot = Files.createTempDirectory("rescript-monorepo-config-test");
+        try {
+            Path monorepoRoot = tempRoot.resolve("monorepo");
+            Path runtimeTarget = monorepoRoot.resolve("node_modules/@rescript/runtime");
+            String protoEnv = System.getenv("RESCRIPT_V12_PROTO");
+            Path protoRuntime = protoEnv != null ? Paths.get(protoEnv, "node_modules/@rescript/runtime") : null;
+            if (protoRuntime != null && Files.isDirectory(protoRuntime)) {
+                Files.createDirectories(runtimeTarget.getParent());
+                Files.createSymbolicLink(runtimeTarget, protoRuntime);
+            } else {
+                Files.createDirectories(runtimeTarget);
+                Files.writeString(runtimeTarget.resolve("package.json"), "{\"name\":\"@rescript/runtime\"}", StandardCharsets.UTF_8);
+            }
+
+            Path appDir = monorepoRoot.resolve("packages/app");
+            Files.createDirectories(appDir);
+            Path configPath = appDir.resolve("rescript.json");
+            Files.writeString(configPath,
+                    "{\"name\":\"@acme/app\",\"dependencies\":[\"@acme/shared\"],\"pinned-dependencies\":[\"@acme/shared\"]}",
+                    StandardCharsets.UTF_8);
+
+            VirtualFile configVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(configPath);
+            assertNotNull(configVf);
+
+            BsConfig config = BsConfigReader.read(configVf);
+            assertContainsElements(config.getDependencies(), "@acme/shared", ORConstants.RESCRIPT_RUNTIME_DEPENDENCY);
+            assertSize(2, config.getDependencies());
+            assertContainsElements(config.getPinnedDependencies(), "@acme/shared");
+            assertSize(1, config.getPinnedDependencies());
+
+            Path legacyDir = tempRoot.resolve("legacy/packages/app");
+            Files.createDirectories(legacyDir);
+            Path legacyConfigPath = legacyDir.resolve("bsconfig.json");
+            Files.writeString(legacyConfigPath,
+                    "{\"name\":\"legacy-app\",\"bs-dependencies\":[\"reason-react\"]}",
+                    StandardCharsets.UTF_8);
+
+            VirtualFile legacyVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(legacyConfigPath);
+            assertNotNull(legacyVf);
+
+            BsConfig legacyConfig = BsConfigReader.read(legacyVf);
+            assertContainsElements(legacyConfig.getDependencies(), "reason-react");
+            assertSize(1, legacyConfig.getDependencies());
+            assertFalse(legacyConfig.getDependencies().contains(ORConstants.RESCRIPT_RUNTIME_DEPENDENCY));
+        } finally {
+            deleteRecursively(tempRoot);
+        }
+    }
+
+    @Test
+    public void testPerfReadNestedWorkspacePackageWithHoistedRuntime() {
+        myFixture.addFileToProject("perfMonorepo/node_modules/@rescript/runtime/package.json", "{}");
+        PsiFile configPsi = myFixture.addFileToProject("perfMonorepo/apps/web/packages/ui/rescript.json",
+                "{\"name\": \"@acme/ui\", \"dependencies\": [\"@acme/shared\"], \"pinned-dependencies\": [\"@acme/shared\"]}");
+        VirtualFile configFile = configPsi.getVirtualFile();
+
+        for (int i = 0; i < 50; i++) {
+            BsConfigReader.read(configFile);
+        }
+
+        int iterations = 200;
+        long totalNs = 0;
+        for (int i = 0; i < iterations; i++) {
+            long start = System.nanoTime();
+            BsConfig config = BsConfigReader.read(configFile);
+            totalNs += System.nanoTime() - start;
+            assertContainsElements(config.getDependencies(), "@acme/shared", ORConstants.RESCRIPT_RUNTIME_DEPENDENCY);
+            assertContainsElements(config.getPinnedDependencies(), "@acme/shared");
+        }
+
+        double avgMs = (totalNs / (double) iterations) / 1_000_000.0;
+        System.out.printf("PERF BsConfigReader.read() 4-level nested workspace package (N=%d): avg=%.4fms total=%.2fms%n",
+                iterations, avgMs, totalNs / 1_000_000.0);
+        assertTrue("Average BsConfigReader.read() latency exceeded 5ms: " + avgMs + "ms", avgMs < 5.0);
+    }
+
+    private static void deleteRecursively(Path root) throws IOException {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try (var stream = Files.walk(root)) {
+            stream.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                }
+            });
+        }
     }
 }
