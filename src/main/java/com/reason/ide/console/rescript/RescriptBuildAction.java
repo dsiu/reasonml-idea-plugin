@@ -1,6 +1,7 @@
 package com.reason.ide.console.rescript;
 
 import com.intellij.icons.*;
+import com.intellij.ide.*;
 import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.project.*;
 import com.reason.comp.*;
@@ -27,7 +28,10 @@ public class RescriptBuildAction extends CompilerAction {
         Project project = e.getProject();
         ORCompiler compiler = project == null ? null : project.getService(ResCompiler.class);
         if (compiler != null) {
-            doAction(project, CliType.Rescript.MAKE, (_void) -> e.getPresentation().setEnabled(compiler.isAvailable()));
+            doAction(project, CliType.Rescript.MAKE, (_void) -> {
+                e.getPresentation().setEnabled(compiler.isAvailable());
+                ActivityTracker.getInstance().inc();
+            });
         }
     }
 

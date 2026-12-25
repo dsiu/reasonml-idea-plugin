@@ -11,10 +11,12 @@ import com.intellij.openapi.vfs.*;
 import com.intellij.openapi.vfs.newvfs.impl.*;
 import com.intellij.psi.*;
 import com.intellij.psi.util.*;
+import com.intellij.testFramework.*;
 import com.reason.comp.*;
 import com.reason.comp.bs.*;
 import com.reason.comp.rescript.*;
 import com.reason.ide.annotations.*;
+import com.reason.ide.console.*;
 import com.reason.ide.console.rescript.*;
 import com.reason.ide.format.*;
 import com.reason.ide.js.*;
@@ -27,6 +29,7 @@ import java.nio.charset.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
 
 /**
  * Headless real-IntelliJ end-to-end integration test covering PR-1 through PR-10
@@ -592,6 +595,105 @@ public class RescriptV12EndToEndIdeTest extends ORBasePlatformTestCase {
         PsiElement resolvedUnwrap = getNavigationElementAtCaret();
         assertNotNull("Go to Declaration should resolve let? bound variable", resolvedUnwrap);
         assertEquals("unwrapped", ((PsiNamedElement) resolvedUnwrap).getName());
+    }
+
+    // -------------------------------------------------------------------------
+    // PR-1 (monorepo plan): Real v12 clean + build with null ConsoleView + immediate annotator
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void test_real_v12_clean_and_build_without_console_view_and_immediate_annotator() throws Exception {
+        Path protoDir = resolveRealRescriptProtoDir();
+        Assume.assumeTrue("Skipping external-binary test: rescript@12.3.1 not found", protoDir != null);
+
+        Path tempDir = Files.createTempDirectory("rescript-v12-e2e-clean-build").toRealPath();
+        VfsRootAccess.allowRootAccess(getTestRootDisposable(), tempDir.toString(), protoDir.toRealPath().toString());
+        try {
+            Files.createSymbolicLink(tempDir.resolve("node_modules"), protoDir.resolve("node_modules"));
+            Files.createDirectories(tempDir.resolve("src"));
+            Files.writeString(tempDir.resolve("rescript.json"), """
+                    {
+                      "name": "e2e-clean-build",
+                      "sources": [{ "dir": "src", "subdirs": true }],
+                      "package-specs": [{ "module": "esmodule", "in-source": true }],
+                      "suffix": ".res.mjs",
+                      "jsx": { "version": 4 }
+                    }
+                    """, StandardCharsets.UTF_8);
+
+            Path goodPath = Files.writeString(tempDir.resolve("src/Good.res"), "let answer: int = 42\n", StandardCharsets.UTF_8);
+
+            VirtualFile rootVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(tempDir);
+            assertNotNull(rootVf);
+            rootVf.refresh(false, true);
+            VirtualFile goodVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(goodPath);
+            assertNotNull(goodVf);
+
+            assertNull(
+                    "ConsoleView should be null when Rescript tool window has never been opened",
+                    getProject().getService(ORToolWindowManager.class).getConsoleView(RescriptToolWindowFactory.ID));
+
+            ResCompiler compiler = getProject().getService(ResCompiler.class);
+
+            AtomicBoolean initialBuildDone = new AtomicBoolean(false);
+            compiler.run(goodVf, CliType.Rescript.MAKE, _void -> initialBuildDone.set(true));
+            PlatformTestUtil.waitWithEventsDispatching("Timed out waiting for initial rescript build", initialBuildDone::get, 30);
+            assertTrue("Initial build should produce lib/bs/compiler-info.json", Files.isRegularFile(tempDir.resolve("lib/bs/compiler-info.json")));
+            assertTrue("Initial build should produce src/Good.res.mjs", Files.isRegularFile(tempDir.resolve("src/Good.res.mjs")));
+            assertNotNull(rootVf.findFileByRelativePath("lib/bs/compiler-info.json"));
+
+            AtomicBoolean cleanDone = new AtomicBoolean(false);
+            AtomicBoolean availableAfterClean = new AtomicBoolean(false);
+            compiler.run(goodVf, CliType.Rescript.CLEAN, _void -> {
+                availableAfterClean.set(compiler.isAvailable());
+                cleanDone.set(true);
+            });
+            PlatformTestUtil.waitWithEventsDispatching("Timed out waiting for real rescript clean", cleanDone::get, 30);
+
+            assertTrue("compiler.isAvailable() should be true inside clean termination callback", availableAfterClean.get());
+            assertFalse("rescript clean should remove lib/bs/compiler-info.json on disk", Files.exists(tempDir.resolve("lib/bs/compiler-info.json")));
+            assertFalse("rescript clean should remove src/Good.res.mjs on disk", Files.exists(tempDir.resolve("src/Good.res.mjs")));
+            assertNull("VFS should reflect lib/bs artifact removal immediately after clean", rootVf.findFileByRelativePath("lib/bs/compiler-info.json"));
+
+            AtomicBoolean buildDone = new AtomicBoolean(false);
+            AtomicBoolean availableAfterBuild = new AtomicBoolean(false);
+            compiler.run(goodVf, CliType.Rescript.MAKE, _void -> {
+                availableAfterBuild.set(compiler.isAvailable());
+                buildDone.set(true);
+            });
+            PlatformTestUtil.waitWithEventsDispatching("Timed out waiting for real rescript build", buildDone::get, 30);
+
+            assertTrue("compiler.isAvailable() should be true inside build termination callback", availableAfterBuild.get());
+            assertTrue("rescript build should produce lib/bs/compiler-info.json", Files.isRegularFile(tempDir.resolve("lib/bs/compiler-info.json")));
+            assertTrue("rescript build should produce src/Good.res.mjs", Files.isRegularFile(tempDir.resolve("src/Good.res.mjs")));
+            assertNotNull(
+                    "VFS should see lib/bs/compiler-info.json immediately after build without manual refresh",
+                    rootVf.findFileByRelativePath("lib/bs/compiler-info.json"));
+
+            Path errPath = Files.writeString(tempDir.resolve("src/TypeErr.res"), "let bad: int = \"not_an_int\"\n", StandardCharsets.UTF_8);
+            VirtualFile errVf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(errPath);
+            assertNotNull(errVf);
+
+            ORCompilerManager compilerManager = getProject().getService(ORCompilerManager.class);
+            ORResolvedCompiler<?> resolved = compilerManager.getCompiler(errVf);
+            assertInstanceOf(resolved, ResResolvedCompiler.class);
+            ResResolvedCompiler resCompiler = (ResResolvedCompiler) resolved;
+
+            myFixture.openFileInEditor(errVf);
+            PsiFile errPsi = PsiManager.getInstance(getProject()).findFile(errVf);
+            assertNotNull(errPsi);
+            ORErrorAnnotator.InitialInfo<ResResolvedCompiler> errInit =
+                    ResErrorAnnotator.collectInformation(resCompiler, myFixture.getEditor(), errPsi);
+            assertNotNull("collectInformation should succeed immediately after ResCompiler build", errInit);
+            ORErrorAnnotator.AnnotationResult errResult = ResErrorAnnotator.doAnnotate(errInit);
+            assertNotNull(errResult);
+            assertSize(1, errResult.outputInfo());
+            OutputInfo errInfo = errResult.outputInfo().getFirst();
+            assertTrue("Expected real type error diagnostic", errInfo.isError);
+            assertTrue("Unexpected error message: " + errInfo.message, errInfo.message.contains("string"));
+        } finally {
+            safeDeleteTempProject(tempDir);
+        }
     }
 
     // -------------------------------------------------------------------------

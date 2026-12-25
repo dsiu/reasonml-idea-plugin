@@ -30,6 +30,7 @@ public final class ResCompiler implements ORCompiler {
 
     private final Project myProject;
     private final AtomicBoolean myProcessStarted = new AtomicBoolean(false);
+    private volatile @Nullable VirtualFile myActiveConfigDir;
 
     private ResCompiler(@NotNull Project project) {
         myProject = project;
@@ -124,13 +125,14 @@ public final class ResCompiler implements ORCompiler {
 
             ConsoleView console = myProject.getService(ORToolWindowManager.class).getConsoleView(RescriptToolWindowFactory.ID);
 
-            if (configFile != null && bin != null && console != null) {
+            if (configFile != null && bin != null) {
                 try {
                     if (myProcessStarted.compareAndSet(false, true)) {
                         GeneralCommandLine cli = getCommandLine(bin.getPath(), (CliType.Rescript) cliType);
 
                         VirtualFile configParent = configFile.getParent();
                         if (configParent != null) {
+                            myActiveConfigDir = configParent;
                             cli.withWorkDirectory(configParent.getPath());
                         }
                         cli.withEnvironment("NINJA_ANSI_FORCED", "1");
@@ -143,18 +145,21 @@ public final class ResCompiler implements ORCompiler {
                         processHandler.addProcessListener(new ProcessListener() {
                             @Override
                             public void processTerminated(@NotNull ProcessEvent event) {
+                                myProcessStarted.compareAndSet(true, false);
+                                refreshBuildDirectory(configParent);
+                                if (!myProject.isDisposed()) {
+                                    LOG.debug("Compilation process terminated, restart daemon code analyzer for all edited files");
+                                    DaemonCodeAnalyzer.getInstance(myProject).restart();
+                                }
                                 if (onProcessTerminated != null) {
                                     onProcessTerminated.run(null);
                                 }
-                                // When build is done, we need to refresh editors to be notified of the latest modifications
-                                LOG.debug("Compilation process terminated, restart daemon code analyzer for all edited files");
-                                DaemonCodeAnalyzer.getInstance(myProject).restart();
-
-                                myProcessStarted.compareAndSet(true, false);
                             }
                         });
 
-                        console.attachToProcess(processHandler);
+                        if (console != null) {
+                            console.attachToProcess(processHandler);
+                        }
                         processHandler.startNotify();
                     }
                 } catch (ExecutionException e) {
@@ -162,6 +167,31 @@ public final class ResCompiler implements ORCompiler {
                     myProcessStarted.compareAndSet(true, false);
                 }
             }
+        }
+    }
+
+    public @Nullable VirtualFile getActiveConfigDir() {
+        return myActiveConfigDir;
+    }
+
+    private static void refreshBuildDirectory(@Nullable VirtualFile configParent) {
+        if (configParent == null || !configParent.isValid()) {
+            return;
+        }
+        File libBsDir = new File(configParent.getPath(), "lib/bs");
+        if (libBsDir.exists()) {
+            VfsUtil.markDirtyAndRefresh(false, true, true, libBsDir);
+            return;
+        }
+        VirtualFile libBs = configParent.findFileByRelativePath("lib/bs");
+        if (libBs != null) {
+            VirtualFile refreshTarget = libBs.getParent() != null ? libBs.getParent() : libBs;
+            VfsUtil.markDirtyAndRefresh(false, true, true, refreshTarget);
+            return;
+        }
+        VirtualFile libDir = configParent.findChild("lib");
+        if (libDir != null) {
+            VfsUtil.markDirtyAndRefresh(false, true, true, libDir);
         }
     }
 
